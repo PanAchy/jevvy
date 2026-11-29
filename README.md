@@ -19,17 +19,14 @@ Jevvy Permissions auto-approves harmless shell permission requests. Anything unc
 
 ### Permission contract
 
-- Your agent decides first. Its allow and deny decisions stay final.
-- Jevvy reviews only shell asks delegated to it. Other ask rules stay with your agent.
-- It reviews the complete shell command.
-- An approval covers the current command only and saves no approval rule.
-- Jevvy never denies a request. Anything uncertain, unavailable, or over the timeout stays with the host, whose prompts and automatic approval settings still apply.
-- Claude Code's command hook sees readable ask settings only. Managed, command-line, and session-only rules are not visible to it.
-
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/jevvy-permission-flow-dark.png" />
   <img src="./assets/jevvy-permission-flow-light.png" width="832" alt="Ask-mode permission flow. Your agent keeps final allow and deny decisions and asks not delegated to Jevvy. Jevvy checks delegated shell commands and approves each command once only when every check passes. Otherwise your agent asks you to approve. Automatic approval settings still apply." />
 </picture>
+
+Jevvy reviews the complete shell command when a host delegates the ask, and never denies. An approval covers the current command only and saves no approval rule. Anything uncertain, unavailable, or over the timeout goes back to the host, whose prompts and automatic approval settings still apply.
+
+Claude Code's command hook sees readable ask settings only. Managed, command-line, and session-only rules are not visible to it. See [Delegate ask rules](https://github.com/PanAchy/jevvy/blob/main/guides/review-asks.md) for which asks reach Jevvy.
 
 ## Requirements
 
@@ -43,6 +40,12 @@ npx @jevvy/permissions init
 ```
 
 The setup command configures a provider and installs Jevvy in the harnesses you select. For manual installation, older OpenCode versions, and the desktop indicator, see [Setup](https://github.com/PanAchy/jevvy/blob/main/guides/setup.md).
+
+## Supported providers
+
+Jevvy Permissions supports OpenCode Zen, TypeSafe AI, OpenRouter, Vercel AI Gateway, Microsoft Decision, Cloudflare Clef, Laya, and OpenAI. It also supports custom System One-compatible endpoints.
+
+Select one during `npx @jevvy/permissions init` or in [provider configuration](https://github.com/PanAchy/jevvy/blob/main/guides/configuration.md#providers-and-presets). Setup guides: [OpenAI](https://github.com/PanAchy/jevvy/blob/main/guides/openai.md), [Microsoft](https://github.com/PanAchy/jevvy/blob/main/guides/microsoft.md), [Cloudflare](https://github.com/PanAchy/jevvy/blob/main/guides/cloudflare.md), and [Laya](https://github.com/PanAchy/jevvy/blob/main/guides/laya.md).
 
 ## Demos
 
@@ -92,4 +95,4 @@ Jevvy reads one global file at `~/.config/jevvy/jevvy.jsonc`. Project repositori
 }
 ```
 
-Settings, provider presets, custom endpoints, approval questions, calibration, and history operation live in [Configuration](https://github.com/PanAchy/jevvy/blob/main/guides/configuration.md). Provider setup: [OpenAI](https://github.com/PanAchy/jevvy/blob/main/guides/openai.md), [Microsoft](https://github.com/PanAchy/jevvy/blob/main/guides/microsoft.md), [Cloudflare](https://github.com/PanAchy/jevvy/blob/main/guides/cloudflare.md), and [Laya](https://github.com/PanAchy/jevvy/blob/main/guides/laya.md). Ask rule nomination: [Delegate ask rules](https://github.com/PanAchy/jevvy/blob/main/guides/review-asks.md).
+Settings, approval questions, calibration, and history operation live in [Configuration](https://github.com/PanAchy/jevvy/blob/main/guides/configuration.md). Ask rule nomination: [Delegate ask rules](https://github.com/PanAchy/jevvy/blob/main/guides/review-asks.md).
