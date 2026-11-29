@@ -11,8 +11,8 @@ describe("setup installer commands", () => {
       ] as const) {
         const command = harnessCommand(harness, args, { platform, inherit: true })
 
-        expect(command.command).toBe(harness)
-        expect(command.args).toEqual(args)
+        expect(command.command).toBe(platform === "win32" ? `${harness} ${args.join(" ")}` : harness)
+        expect(command.args).toEqual(platform === "win32" ? [] : args)
         expect(command.options.shell).toBe(platform === "win32")
         expect(command.options.stdin).toBe("inherit")
         expect(command.options.stdout).toBe("inherit")
