@@ -37,7 +37,7 @@ If Laya requires a Bearer key, give Jevvy the same key the server expects. Top-l
 
 ## Calibrate before approval
 
-Create a separate candidate `jevvy.jsonc`, not an edit to the active global file. Select Laya, set the intended endpoint and model, and add `providers.laya.policy` with a matching `checkpoint` and a complete `questions` map. Use the [question format](../README.md#approval-policy) and [calibration skill](../skills/calibrate-permissions/SKILL.md) to design and test it. Do not copy Jevvy's shipped Jev thresholds: they approved harmful commands in a Laya trial.
+Create a separate candidate `jevvy.jsonc`, not an edit to the active global file. Select Laya, set the intended endpoint and model, and add `providers.laya.policy` with a matching `checkpoint` and a complete `questions` map. Use the [question format](configuration.md#approval-policy) and [calibration skill](../skills/calibrate-permissions/SKILL.md) to design and test it. Do not copy Jevvy's shipped Jev thresholds: they approved harmful commands in a Laya trial.
 
 Run `jevvy-calibrate --config` against the candidate, first with `--dry-run`, then with a private `--output` file. The bundled baseline must pass with no `must-ask` approvals, provider errors, or checkpoint mismatches. Review false prompts and latency too. Laya's `routing.model` must match the requested checkpoint; the separate top-level `model` names its family.
 

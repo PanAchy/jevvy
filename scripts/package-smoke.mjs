@@ -115,6 +115,14 @@ try {
     readme.includes("https://raw.githubusercontent.com/PanAchy/jevvy/main/assets/jevvy-claude-demo.gif"),
     "permissions README is missing its public Claude Code demo URL",
   )
+  ensure(
+    readme.includes("https://raw.githubusercontent.com/PanAchy/jevvy/main/assets/jevvy-toggle.gif"),
+    "permissions README is missing its public toggle recording URL",
+  )
+  ensure(
+    readme.includes("https://raw.githubusercontent.com/PanAchy/jevvy/main/assets/jevvy-indicator.svg"),
+    "permissions README is missing its public indicator image URL",
+  )
   ensure(!readme.includes("](./"), "permissions README contains repository-relative links")
   ensure(!/\b(?:src|srcset)="\.\//.test(readme), "permissions README contains repository-relative image URLs")
 
