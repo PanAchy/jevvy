@@ -366,6 +366,93 @@ describe("history worker lifecycle", () => {
     yield* Fiber.join(life)
   }))
 
+  it.effect("attempt disposal interrupts every suspended send before host retry", () => Effect.gen(function*() {
+    const opened = yield* Queue.unbounded<{
+      readonly id: number
+      readonly ready: Deferred.Deferred<void>
+      readonly receive: Ref.Ref<unknown>
+    }>()
+
+    const sent = yield* Queue.unbounded<string>()
+    const alive = new Set<string>()
+    let opens = 0
+
+    const service = HistoryWorkers.of({
+      open: () => Effect.gen(function*() {
+        const id = ++opens
+        const ready = yield* Deferred.make<void>()
+        const receive = yield* Ref.make<unknown>(undefined)
+        yield* Queue.offer(opened, { id, ready, receive })
+
+        return {
+          send: (command) => Effect.suspend(() => {
+            const key = `${id}:${command._tag}(${command.sequence})`
+            alive.add(key)
+
+            return Queue.offer(sent, key).pipe(
+              Effect.andThen(Effect.never),
+              Effect.ensuring(Effect.sync(() => { alive.delete(key) })),
+            )
+          }),
+          run: (handler, options) => Effect.gen(function*() {
+            yield* Ref.set(receive, handler)
+            yield* Deferred.await(ready)
+            yield* options?.onSpawn ?? Effect.void
+
+            return yield* Effect.never
+          }),
+        }
+      }),
+    })
+
+    const published = yield* Deferred.make<HistoryObserver | undefined>()
+    const stop = yield* Deferred.make<void>()
+
+    const life = yield* Effect.scoped(Effect.gen(function*() {
+      const observer = yield* createHistoryObserver({
+        enabled: true,
+        lifetime: "host",
+        configPath: "unused",
+        report: () => undefined,
+      }).pipe(Effect.provideService(HistoryWorkers, service))
+
+      yield* Deferred.succeed(published, observer)
+      yield* Deferred.await(stop)
+    })).pipe(Effect.forkChild)
+
+    const observer = yield* Deferred.await(published)
+
+    if (observer === undefined) throw new Error("missing observer")
+
+    yield* observer.observe(observation("first"))
+    const first = yield* Queue.take(opened)
+    yield* Deferred.succeed(first.ready, undefined)
+    expect(yield* Queue.take(sent)).toBe("1:Append(1)")
+    yield* observer.observe(observation("second"))
+    const firstReceive = yield* Ref.get(first.receive)
+
+    // SAFETY: the fake worker stores only the observer reply handler in this cell.
+    yield* (firstReceive as ReplyReceiver)(HistoryReply.cases.Stored.make({ sequence: 1 }))
+    expect(yield* Queue.take(sent)).toBe("1:Append(2)")
+    expect([...alive].sort()).toEqual(["1:Append(1)", "1:Append(2)"])
+
+    yield* TestClock.adjust("5001 millis")
+
+    for (let index = 0; index < 8; index++) yield* Effect.yieldNow
+    expect([...alive]).toEqual([])
+
+    yield* TestClock.adjust("30 seconds")
+    const second = yield* Queue.take(opened)
+    expect(second.id).toBe(2)
+
+    for (let index = 0; index < 8; index++) yield* Effect.yieldNow
+    expect([...alive]).toEqual([])
+
+    yield* Deferred.succeed(stop, undefined)
+    yield* TestClock.adjust("600 millis")
+    yield* Fiber.join(life)
+  }))
+
   it.effect("Windows reports unsupported platform without acquiring a worker", () => Effect.gen(function*() {
     const descriptor = Object.getOwnPropertyDescriptor(process, "platform")
     const reports: Array<string | undefined> = []

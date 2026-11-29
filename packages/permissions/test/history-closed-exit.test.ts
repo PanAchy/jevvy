@@ -20,8 +20,11 @@ parentPort.on('message', (frame) => {
   if (command._tag === 'Close') {
     parentPort.postMessage([1, { _tag: 'Closed', sequence: command.sequence }])
     if (scenario === 'duplicate') parentPort.postMessage([1, { _tag: 'Stored', sequence: 1 }])
-    if (scenario === 'normal') parentPort.close()
-    else process.exit(23)
+    if (scenario === 'malformed-after-close') parentPort.postMessage([1, { _tag: 'Stored', sequence: 'invalid' }])
+    if (scenario === 'bad-frame-after-close') parentPort.postMessage(['invalid'])
+    if (scenario === 'throw-after-close') setTimeout(() => { throw new Error('fixture after Closed') }, 10)
+    if (scenario === 'normal' || scenario === 'malformed-after-close' || scenario === 'bad-frame-after-close') parentPort.close()
+    if (scenario === 'nonzero' || scenario === 'duplicate') process.exit(23)
   }
 })
 `
@@ -32,6 +35,10 @@ const scenarios = [
   { name: "exit without acknowledgement", scenario: "noack", exitCode: 23, kinds: ["worker"] },
   { name: "unsolicited close acknowledgement", scenario: "spurious", exitCode: 23, kinds: ["worker"] },
   { name: "duplicate acknowledgement after close", scenario: "duplicate", exitCode: 23, kinds: ["worker"] },
+  { name: "thrown error after close", scenario: "throw-after-close", exitCode: 1, kinds: ["worker"] },
+  { name: "malformed reply after close", scenario: "malformed-after-close", exitCode: 0, kinds: ["worker"] },
+  { name: "invalid frame after close", scenario: "bad-frame-after-close", exitCode: 0, kinds: ["worker"] },
+  { name: "owner termination after close", scenario: "owner-termination", exitCode: 1, kinds: [] },
 ] as const
 
 it.live.each(scenarios)("$name", ({ scenario, exitCode, kinds }) => Effect.gen(function*() {

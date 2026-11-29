@@ -660,6 +660,15 @@ export const createHistoryMachine = (options: HistoryMachineOptions) => {
       },
       stopped: {
         on: {
+          Failure: ({ context, event }, enq) => {
+            if (event.attemptId !== context.attemptId || !context.closeAcknowledged) return undefined
+
+            const reported = reportDrop(context, "worker")
+
+            for (const intent of reported.intents) enq(emit, intent)
+
+            return { context: reported.context }
+          },
           Reply: ({ context, event }, enq) => {
             if (event.attemptId !== context.attemptId || !context.closeAcknowledged) return undefined
 

@@ -28,23 +28,28 @@ class HistoryDiagnosticError extends Schema.TaggedError<HistoryDiagnosticError>(
 
 class HistoryProjectionError extends Schema.TaggedError<HistoryProjectionError>()("HistoryProjectionError", {}) {}
 
-interface AttemptState {
-  readonly fiber: Option.Option<Fiber.Fiber<void>>
-  readonly send: Option.Option<Fiber.Fiber<void>>
-  readonly disposed: boolean
-}
-
 interface AttemptHandle {
   readonly worker: Deferred.Deferred<Worker.Worker<unknown, HistoryCommand>>
   readonly finished: Deferred.Deferred<void>
-  readonly state: Ref.Ref<AttemptState>
+  readonly sends: Set<Fiber.Fiber<void>>
+  fiber: Option.Option<Fiber.Fiber<void>>
+  disposed: boolean
+  retiring: boolean
 }
 
 const EXIT_GRACE = "100 millis"
 
-const attemptState = (): AttemptState => ({ fiber: Option.none(), send: Option.none(), disposed: false })
-
-const disposedAttemptState = (): AttemptState => ({ fiber: Option.none(), send: Option.none(), disposed: true })
+const attemptHandle = (
+  worker: Deferred.Deferred<Worker.Worker<unknown, HistoryCommand>>,
+  finished: Deferred.Deferred<void>,
+): AttemptHandle => ({
+  worker,
+  finished,
+  sends: new Set(),
+  fiber: Option.none(),
+  disposed: false,
+  retiring: false,
+})
 
 const timerEvent = (timer: HistoryTimer, attemptId: number): HistoryEventPayload => {
   switch (timer) {
@@ -177,62 +182,65 @@ export const createHistoryObserver = Effect.fn("ReviewHistory.createObserver")(f
       : dispatch({ type: "Exit", attemptId, code: exitCode })
   })
 
-  const runAttempt = Effect.fn("ReviewHistory.runAttempt")(function*(
-    attemptId: number,
-    workerCell: Deferred.Deferred<Worker.Worker<unknown, HistoryCommand>>,
-    finished: Deferred.Deferred<void>,
-  ) {
+  const runAttempt = Effect.fn("ReviewHistory.runAttempt")(function*(attemptId: number, handle: AttemptHandle) {
     const worker = yield* workers.open(options.configPath, dispatch({ type: "TerminationFailed" }))
-    yield* Deferred.succeed(workerCell, worker)
+    yield* Deferred.succeed(handle.worker, worker)
 
-    const outcome = yield* worker.run((raw) => {
+    const outcome = yield* worker.run((raw) => Effect.gen(function*() {
       const decoded = Schema.decodeUnknownResult(HistoryReply, { onExcessProperty: "error" })(raw)
 
-      return Result.isFailure(decoded)
-        ? dispatch({ type: "Failure", attemptId, kind: "worker" })
-        : dispatch({ type: "Reply", attemptId, reply: decoded.success })
-    }, { onSpawn: dispatch({ type: "WorkerReady", attemptId }) }).pipe(
+      if (Result.isFailure(decoded)) {
+        if (!handle.retiring) yield* dispatch({ type: "Failure", attemptId, kind: "worker" })
+
+        return
+      }
+
+      yield* dispatch({ type: "Reply", attemptId, reply: decoded.success })
+    }), { onSpawn: dispatch({ type: "WorkerReady", attemptId }) }).pipe(
       Effect.result,
     )
 
-    if (Result.isFailure(outcome)) yield* handleRunFailure(attemptId, outcome.failure)
+    if (Result.isFailure(outcome) && !handle.retiring) yield* handleRunFailure(attemptId, outcome.failure)
   })
 
   const open = Effect.fn("ReviewHistory.open")(function*(attemptId: number) {
     const workerCell = yield* Deferred.make<Worker.Worker<unknown, HistoryCommand>>()
     const finished = yield* Deferred.make<void>()
-    const state = yield* Ref.make(attemptState())
-    yield* Ref.update(attempts, (map) => new Map(map).set(attemptId, { worker: workerCell, finished, state }))
+    const handle = attemptHandle(workerCell, finished)
+    yield* Ref.update(attempts, (map) => new Map(map).set(attemptId, handle))
 
-    const fiber = yield* runAttempt(attemptId, workerCell, finished).pipe(
-      Effect.catchCause((cause) => Cause.hasInterrupts(cause)
+    const fiber = yield* runAttempt(attemptId, handle).pipe(
+      Effect.catchCause((cause) => Cause.hasInterrupts(cause) || handle.retiring
         ? Effect.void
         : dispatch({ type: "Failure", attemptId, kind: "worker" })),
       Effect.ensuring(Deferred.succeed(finished, undefined)),
       Effect.forkIn(workerScope),
     )
 
-    const disposed = yield* Ref.modify(state, (current) => [current.disposed, { ...current, fiber: Option.some(fiber) }] as const)
+    handle.fiber = Option.some(fiber)
 
-    if (disposed) yield* interrupt(fiber)
+    if (handle.disposed) yield* interrupt(fiber)
   })
 
   const send = Effect.fn("ReviewHistory.send")(function*(intent: Extract<HistoryIntent, { readonly type: "Send" }>) {
     const { attemptId, command } = intent
     const handle = (yield* Ref.get(attempts)).get(attemptId)
 
-    if (handle === undefined) return
+    if (handle === undefined || handle.disposed) return
 
     const fiber = yield* Effect.gen(function*() {
       const worker = yield* Deferred.await(handle.worker)
       yield* worker.send(command).pipe(
-        Effect.catch(() => dispatch({ type: "Failure", attemptId, kind: "worker" })),
+        Effect.catch(() => handle.retiring ? Effect.void : dispatch({ type: "Failure", attemptId, kind: "worker" })),
       )
     }).pipe(Effect.forkIn(workerScope))
 
-    const disposed = yield* Ref.modify(handle.state, (current) => [current.disposed, { ...current, send: Option.some(fiber) }] as const)
+    handle.sends.add(fiber)
+    fiber.addObserver(() => {
+      handle.sends.delete(fiber)
+    })
 
-    if (disposed) yield* interrupt(fiber)
+    if (handle.disposed) yield* interrupt(fiber)
   })
 
   const dispose = Effect.fn("ReviewHistory.dispose")(function*(attemptId: number) {
@@ -247,11 +255,14 @@ export const createHistoryObserver = Effect.fn("ReviewHistory.createObserver")(f
       return next
     })
 
-    const state = yield* Ref.getAndSet(handle.state, disposedAttemptState())
+    handle.disposed = true
+    handle.retiring = true
+    const sends = [...handle.sends]
+    handle.sends.clear()
 
-    if (Option.isSome(state.send)) yield* interrupt(state.send.value)
+    for (const send of sends) yield* interrupt(send)
 
-    if (Option.isSome(state.fiber)) yield* interrupt(state.fiber.value)
+    if (Option.isSome(handle.fiber)) yield* interrupt(handle.fiber.value)
   })
 
   const handleIntent = Effect.fn("ReviewHistory.handleIntent")(function*(intent: HistoryIntent) {
