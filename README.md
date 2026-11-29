@@ -24,8 +24,6 @@ Jevvy Permissions auto-approves harmless shell permission requests. Anything unc
   <img src="./assets/jevvy-permission-flow-light.png" width="832" alt="Ask-mode permission flow. Your agent keeps final allow and deny decisions and asks not delegated to Jevvy. Jevvy checks delegated shell commands and approves each command once only when every check passes. Otherwise your agent asks you to approve. Automatic approval settings still apply." />
 </picture>
 
-Jevvy reviews the complete shell command when a host delegates the ask, and never denies. An approval covers the current command only and saves no approval rule. Anything uncertain, unavailable, or over the timeout goes back to the host, whose prompts and automatic approval settings still apply.
-
 Claude Code's command hook sees readable ask settings only. Managed, command-line, and session-only rules are not visible to it. See [Delegate ask rules](https://github.com/PanAchy/jevvy/blob/main/guides/review-asks.md) for which asks reach Jevvy.
 
 ## Requirements
@@ -95,4 +93,4 @@ Jevvy reads one global file at `~/.config/jevvy/jevvy.jsonc`. Project repositori
 }
 ```
 
-Settings, approval questions, calibration, and history operation live in [Configuration](https://github.com/PanAchy/jevvy/blob/main/guides/configuration.md). Ask rule nomination: [Delegate ask rules](https://github.com/PanAchy/jevvy/blob/main/guides/review-asks.md).
+Settings, approval questions, calibration, and history operation live in [Configuration](https://github.com/PanAchy/jevvy/blob/main/guides/configuration.md).
