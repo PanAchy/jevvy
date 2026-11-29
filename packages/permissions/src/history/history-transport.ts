@@ -44,7 +44,12 @@ export const makeHistoryWorkersLayer = (spawn: (configPath: string) => NativeWor
         return worker
       }),
       listen: ({ port, emit, deferred }) => Effect.sync(() => {
-        const fail = () => Deferred.doneUnsafe(deferred, Exit.fail(new WorkerError.WorkerError({ reason: new WorkerError.WorkerReceiveError({ message: "History worker transport failed" }) })))
+        const fail = (exitCode?: number) => Deferred.doneUnsafe(deferred, Exit.fail(new WorkerError.WorkerError({
+          reason: new WorkerError.WorkerReceiveError({
+            message: "History worker transport failed",
+            cause: exitCode === undefined ? undefined : { exitCode },
+          }),
+        })))
 
         const message = (cause: unknown) => {
           const decoded = Schema.decodeUnknownResult(PlatformFrame, { onExcessProperty: "error" })(cause)
@@ -58,16 +63,18 @@ export const makeHistoryWorkersLayer = (spawn: (configPath: string) => NativeWor
           emit(decoded.success)
         }
 
-        const exit = () => {
-          fail()
+        const failed = () => fail()
+
+        const exit = (code: number) => {
+          fail(code)
           port.off("message", message)
-          port.off("messageerror", fail)
-          port.off("error", fail)
+          port.off("messageerror", failed)
+          port.off("error", failed)
         }
 
         port.on("message", message)
-        port.on("messageerror", fail)
-        port.on("error", fail)
+        port.on("messageerror", failed)
+        port.on("error", failed)
         port.once("exit", exit)
       }),
     })
