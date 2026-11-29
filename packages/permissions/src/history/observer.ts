@@ -87,10 +87,15 @@ export const createHistoryObserver = Effect.fn("ReviewHistory.createObserver")(f
     const worker = yield* workers.open(options.configPath, drop("worker"))
     const replies = yield* Queue.dropping<HistoryReply, HistoryStorageError>(1)
     const ready = yield* Deferred.make<void>()
+    const closed = yield* Deferred.make<void>()
+    const sequence = yield* Ref.make(1)
 
     const receiver = yield* worker.run((raw) => Schema.decodeUnknownEffect(HistoryReply, { onExcessProperty: "error" })(raw).pipe(
       Effect.mapError(() => new HistoryStorageError({ kind: "worker" })),
       Effect.filterOrFail((reply) => !HistoryReply.guards.Failed(reply), (reply) => new HistoryStorageError({ kind: HistoryReply.guards.Failed(reply) ? reply.kind : "worker" })),
+      Effect.tap((reply) => HistoryReply.guards.Closed(reply)
+        ? Ref.get(sequence).pipe(Effect.flatMap((current) => reply.sequence === current ? Deferred.succeed(closed, undefined).pipe(Effect.asVoid) : Effect.void))
+        : Effect.void),
       Effect.flatMap((reply) => Queue.offer(replies, reply)),
       Effect.flatMap((accepted) => accepted ? Effect.void : Effect.fail(new HistoryStorageError({ kind: "worker" }))),
     ), { onSpawn: Deferred.succeed(ready, undefined).pipe(Effect.asVoid) }).pipe(
@@ -108,9 +113,8 @@ export const createHistoryObserver = Effect.fn("ReviewHistory.createObserver")(f
       if (reply.sequence !== command.sequence || (HistoryCommand.guards.Append(command) ? !HistoryReply.guards.Stored(reply) : !HistoryReply.guards.Closed(reply))) return yield* new HistoryStorageError({ kind: "worker" })
 
       if (!(yield* Ref.get(dropped))) yield* report(undefined)
+      if (HistoryCommand.guards.Close(command)) yield* Deferred.succeed(closed, undefined)
     })
-
-    const sequence = yield* Ref.make(1)
 
     const pass = Effect.fn("ReviewHistory.drain")(function*() {
       const events = yield* Ref.modify(pending, takeBatch)
@@ -141,7 +145,11 @@ export const createHistoryObserver = Effect.fn("ReviewHistory.createObserver")(f
         yield* Deferred.await(ready).pipe(Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.fail(new HistoryStorageError({ kind: "worker" })) }))
         yield* pass().pipe(Effect.repeat({ while: (more) => more }))
       }),
-      Fiber.join(receiver),
+      Fiber.join(receiver).pipe(
+        Effect.catchCause((cause) => Deferred.isDone(closed).pipe(
+          Effect.flatMap((done) => done ? Effect.void : Effect.failCause(cause)),
+        )),
+      ),
     )
   })
 
