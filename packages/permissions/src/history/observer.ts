@@ -2,18 +2,21 @@ import { randomUUID } from "node:crypto"
 import * as Cause from "effect/Cause"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as Option from "effect/Option"
-import * as Queue from "effect/Queue"
 import * as Ref from "effect/Ref"
-import * as Schedule from "effect/Schedule"
+import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
+import * as Scope from "effect/Scope"
+import type * as Worker from "effect/workers/Worker"
+import { initialTransition, transition } from "xstate"
+import { eventBytes, projectHistory, type HistoryObservation, type HistoryObserver, type HistoryProblem } from "../history.ts"
 import {
-  HISTORY_BATCH_BYTES, HISTORY_BATCH_ROWS, HISTORY_QUEUE_BYTES, HISTORY_QUEUE_ROWS,
-  HistoryStorageError, eventBytes, projectHistory,
-} from "../history.ts"
-import type { HistoryEvent, HistoryObserver, HistoryObservation, HistoryProblem } from "../history.ts"
-import { HistoryCommand, HistoryReply } from "./history-protocol.ts"
+  createHistoryMachine, intentsOf, type HistoryEventPayload, type HistoryInput, type HistoryIntent, type HistoryTimer,
+} from "./history-machine.ts"
+import { HistoryReply } from "./history-protocol.ts"
+import type { HistoryCommand } from "./history-protocol.ts"
 import { HistoryWorkers } from "./history-transport.ts"
 
 export const historyProblemMessage = (kind: HistoryProblem): string => kind === "unsupported-platform"
@@ -24,26 +27,20 @@ class HistoryDiagnosticError extends Schema.TaggedError<HistoryDiagnosticError>(
 
 class HistoryProjectionError extends Schema.TaggedError<HistoryProjectionError>()("HistoryProjectionError", {}) {}
 
-interface Pending {
-  readonly events: readonly HistoryEvent[]
-  readonly bytes: number
+interface AttemptHandle {
+  readonly dispose: Deferred.Deferred<void>
+  readonly worker: Deferred.Deferred<Worker.Worker<unknown, HistoryCommand>>
 }
 
-const empty: Pending = { events: [], bytes: 0 }
-
-const takeBatch = (pending: Pending): readonly [readonly HistoryEvent[], Pending] => {
-  let bytes = 0
-  let count = 0
-
-  for (const event of pending.events) {
-    const size = eventBytes(event)
-
-    if (count === HISTORY_BATCH_ROWS || bytes + size > HISTORY_BATCH_BYTES) break
-    bytes += size
-    count++
+const timerEvent = (timer: HistoryTimer, attemptId: number): HistoryEventPayload => {
+  switch (timer) {
+    case "startup":
+      return { type: "StartupTimeout", attemptId }
+    case "append":
+      return { type: "AppendTimeout", attemptId }
+    case "backoff":
+      return { type: "BackoffElapsed", attemptId }
   }
-
-  return [pending.events.slice(0, count), { events: pending.events.slice(count), bytes: pending.bytes - bytes }]
 }
 
 export const createHistoryObserver = Effect.fn("ReviewHistory.createObserver")(function*(options: {
@@ -53,14 +50,10 @@ export const createHistoryObserver = Effect.fn("ReviewHistory.createObserver")(f
   readonly lifetime: "invocation" | "host"
 }) {
   if (!options.enabled) return undefined
-  const problem = yield* Ref.make<HistoryProblem | undefined>(undefined)
 
-  const report = Effect.fn("ReviewHistory.report")(function*(next: HistoryProblem | undefined) {
-    const previous = yield* Ref.getAndSet(problem, next)
-
-    if (previous === next) return
+  const report = Effect.fn("ReviewHistory.report")(function*(problem: HistoryProblem | undefined) {
     yield* Effect.try({
-      try: () => options.report(next === undefined ? undefined : historyProblemMessage(next)),
+      try: () => options.report(problem === undefined ? undefined : historyProblemMessage(problem)),
       catch: () => new HistoryDiagnosticError(),
     }).pipe(Effect.ignore)
   })
@@ -72,135 +65,265 @@ export const createHistoryObserver = Effect.fn("ReviewHistory.createObserver")(f
   }
 
   const workers = yield* HistoryWorkers
-  const pending = yield* Ref.make<Pending>(empty)
-  const stopping = yield* Ref.make(false)
-  const dropped = yield* Ref.make(false)
-  const stopped = yield* Deferred.make<void>()
-  const wake = yield* Queue.dropping<void>(1)
+  const workerScope = yield* Scope.make()
+  yield* Effect.addFinalizer(() => Scope.close(workerScope, Exit.void))
+  const machine = createHistoryMachine({ lifetime: options.lifetime })
+  const input: HistoryInput = { lifetime: options.lifetime, maxAttempts: Number.MAX_SAFE_INTEGER }
+  const [initial, initialEffects] = initialTransition(machine, input)
+  const snapshot = yield* Ref.make(initial)
+  const settled = yield* Deferred.make<void>()
+  const timers = yield* Ref.make(new Map<string, Fiber.Fiber<void, never>>())
+  const attempts = yield* Ref.make(new Map<number, AttemptHandle>())
 
-  const drop = Effect.fn("ReviewHistory.drop")(function*(kind: HistoryProblem) {
-    yield* Ref.set(dropped, true)
-    yield* report(kind)
+  const timerKey = (attemptId: number, timer: HistoryTimer) => `${attemptId}:${timer}`
+
+  const cancelTimer = Effect.fn("ReviewHistory.cancelTimer")(function*(attemptId: number, timer: HistoryTimer) {
+    const key = timerKey(attemptId, timer)
+    const current = yield* Ref.get(timers)
+    const fiber = current.get(key)
+
+    if (fiber === undefined) return
+
+    yield* Ref.update(timers, (map) => {
+      const next = new Map(map)
+      next.delete(key)
+
+      return next
+    })
+    yield* Fiber.interrupt(fiber)
   })
 
-  const session = Effect.fn("ReviewHistory.session")(function*() {
-    const worker = yield* workers.open(options.configPath, drop("worker"))
-    const replies = yield* Queue.dropping<HistoryReply, HistoryStorageError>(1)
-    const ready = yield* Deferred.make<void>()
-    const closed = yield* Deferred.make<void>()
-    const sequence = yield* Ref.make(1)
+  const cancelTimersFor = Effect.fn("ReviewHistory.cancelTimersFor")(function*(attemptId: number) {
+    const prefix = `${attemptId}:`
+    const current = yield* Ref.get(timers)
 
-    const receiver = yield* worker.run((raw) => Schema.decodeUnknownEffect(HistoryReply, { onExcessProperty: "error" })(raw).pipe(
-      Effect.mapError(() => new HistoryStorageError({ kind: "worker" })),
-      Effect.filterOrFail((reply) => !HistoryReply.guards.Failed(reply), (reply) => new HistoryStorageError({ kind: HistoryReply.guards.Failed(reply) ? reply.kind : "worker" })),
-      Effect.tap((reply) => HistoryReply.guards.Closed(reply)
-        ? Ref.get(sequence).pipe(Effect.flatMap((current) => reply.sequence === current ? Deferred.succeed(closed, undefined).pipe(Effect.asVoid) : Effect.void))
-        : Effect.void),
-      Effect.flatMap((reply) => Queue.offer(replies, reply)),
-      Effect.flatMap((accepted) => accepted ? Effect.void : Effect.fail(new HistoryStorageError({ kind: "worker" }))),
-    ), { onSpawn: Deferred.succeed(ready, undefined).pipe(Effect.asVoid) }).pipe(
-      Effect.mapError((error) => error instanceof HistoryStorageError ? error : new HistoryStorageError({ kind: "worker" })),
-      Effect.tapError((error) => Queue.fail(replies, error)),
-      Effect.forkScoped,
+    yield* Ref.update(timers, (map) => new Map([...map].filter(([key]) => !key.startsWith(prefix))))
+
+    for (const [key, fiber] of current) {
+      if (key.startsWith(prefix)) yield* Fiber.interrupt(fiber)
+    }
+  })
+
+  let dispatch: (event: HistoryEventPayload) => Effect.Effect<void>
+
+  const startTimer = Effect.fn("ReviewHistory.startTimer")(function*(intent: Extract<HistoryIntent, { readonly type: "StartTimer" }>) {
+    const { attemptId, timer, durationMs } = intent
+    const key = timerKey(attemptId, timer)
+    const current = yield* Ref.get(timers)
+    const previous = current.get(key)
+
+    if (previous !== undefined) {
+      yield* Ref.update(timers, (map) => {
+        const next = new Map(map)
+        next.delete(key)
+
+        return next
+      })
+      yield* Fiber.interrupt(previous)
+    }
+
+    const fiber = yield* Effect.sleep(durationMs).pipe(
+      Effect.andThen(Effect.gen(function*() {
+        yield* Ref.update(timers, (map) => {
+          const next = new Map(map)
+          next.delete(key)
+
+          return next
+        })
+        yield* dispatch(timerEvent(timer, attemptId))
+      })),
+      Effect.forkIn(workerScope),
     )
 
-    const exchange = Effect.fn("ReviewHistory.exchange")(function*(command: HistoryCommand) {
-      yield* worker.send(command).pipe(Effect.mapError(() => new HistoryStorageError({ kind: "worker" })))
-      const reply = yield* Queue.take(replies)
+    yield* Ref.update(timers, (map) => {
+      const next = new Map(map)
+      next.set(key, fiber)
 
-      if (HistoryReply.guards.Failed(reply)) return yield* new HistoryStorageError({ kind: reply.kind })
-
-      if (reply.sequence !== command.sequence || (HistoryCommand.guards.Append(command) ? !HistoryReply.guards.Stored(reply) : !HistoryReply.guards.Closed(reply))) return yield* new HistoryStorageError({ kind: "worker" })
-
-      if (!(yield* Ref.get(dropped))) yield* report(undefined)
-      if (HistoryCommand.guards.Close(command)) yield* Deferred.succeed(closed, undefined)
+      return next
     })
+  })
 
-    const pass = Effect.fn("ReviewHistory.drain")(function*() {
-      const events = yield* Ref.modify(pending, takeBatch)
-      const current = yield* Ref.get(sequence)
+  const handleReply = (attemptId: number, reply: HistoryReply) => Effect.gen(function*() {
+    if (HistoryReply.guards.Failed(reply)) {
+      yield* dispatch({ type: "Failure", attemptId, kind: reply.kind })
 
-      if (current >= Number.MAX_SAFE_INTEGER) return yield* new HistoryStorageError({ kind: "worker" })
+      return
+    }
 
-      if (events.length > 0) {
-        yield* exchange(HistoryCommand.cases.Append.make({ sequence: current, events })).pipe(Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.fail(new HistoryStorageError({ kind: "worker" })) }))
-        yield* Ref.update(sequence, (value) => value + 1)
+    yield* dispatch({ type: "Reply", attemptId, reply })
+  })
 
-        return true
+  const open = Effect.fn("ReviewHistory.open")(function*(attemptId: number) {
+    const dispose = yield* Deferred.make<void>()
+    const workerCell = yield* Deferred.make<Worker.Worker<unknown, HistoryCommand>>()
+    yield* Ref.update(attempts, (map) => new Map(map).set(attemptId, { dispose, worker: workerCell }))
+
+    yield* Effect.scoped(Effect.gen(function*() {
+      const worker = yield* workers.open(options.configPath, dispatch({ type: "TerminationFailed" }))
+      yield* Deferred.succeed(workerCell, worker)
+
+      const outcome = yield* Effect.raceFirst(
+        worker.run((raw) => {
+          const decoded = Schema.decodeUnknownResult(HistoryReply, { onExcessProperty: "error" })(raw)
+
+          return Result.isFailure(decoded)
+            ? dispatch({ type: "Failure", attemptId, kind: "worker" })
+            : handleReply(attemptId, decoded.success)
+        }, { onSpawn: dispatch({ type: "WorkerReady", attemptId }) }).pipe(
+          Effect.mapError((): HistoryProblem => "worker"),
+          Effect.result,
+        ),
+        Deferred.await(dispose).pipe(Effect.as(Result.succeed(undefined))),
+      )
+
+      if (Result.isFailure(outcome)) {
+        yield* dispatch({ type: "Failure", attemptId, kind: outcome.failure })
+        yield* Deferred.await(dispose)
       }
-
-      if (yield* Ref.get(stopping)) {
-        yield* exchange(HistoryCommand.cases.Close.make({ sequence: current }))
-
-        return false
-      }
-
-      yield* Queue.take(wake)
-
-      return true
-    })
-
-    yield* Effect.raceFirst(
-      Effect.gen(function*() {
-        yield* Deferred.await(ready).pipe(Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.fail(new HistoryStorageError({ kind: "worker" })) }))
-        yield* pass().pipe(Effect.repeat({ while: (more) => more }))
-      }),
-      Fiber.join(receiver).pipe(
-        Effect.catchCause((cause) => Deferred.isDone(closed).pipe(
-          Effect.flatMap((done) => done ? Effect.void : Effect.failCause(cause)),
-        )),
-      ),
+    })).pipe(
+      Effect.catchCause((cause) => Cause.hasInterrupts(cause)
+        ? Effect.void
+        : dispatch({ type: "Failure", attemptId, kind: "worker" })),
+      Effect.forkIn(workerScope),
+      Effect.asVoid,
     )
   })
 
-  const background = yield* Effect.gen(function*() {
-    if (options.lifetime === "host") yield* Queue.take(wake)
+  const send = Effect.fn("ReviewHistory.send")(function*(intent: Extract<HistoryIntent, { readonly type: "Send" }>) {
+    const { attemptId, command } = intent
+    const handle = (yield* Ref.get(attempts)).get(attemptId)
 
-    if ((yield* Ref.get(stopping)) && (yield* Ref.get(pending)).events.length === 0) return
+    if (handle === undefined) return
 
-    const attempt = Effect.scoped(session()).pipe(
-      Effect.catch((error) => drop(error instanceof HistoryStorageError ? error.kind : "worker")),
-      Effect.catchCauseIf((cause) => !Cause.hasInterrupts(cause), () => drop("worker")),
+    const worker = yield* Deferred.await(handle.worker)
+    yield* worker.send(command).pipe(
+      Effect.catch(() => dispatch({ type: "Failure", attemptId, kind: "worker" })),
     )
+  })
 
-    yield* options.lifetime === "invocation" ? attempt : attempt.pipe(
-      Effect.repeat({ schedule: Schedule.spaced("30 seconds"), while: () => Ref.get(stopping).pipe(Effect.map((value) => !value)) }),
-    )
-  }).pipe(
-    Effect.ensuring(Deferred.succeed(stopped, undefined)),
-    Effect.forkScoped,
-  )
+  const dispose = Effect.fn("ReviewHistory.dispose")(function*(attemptId: number) {
+    const handle = (yield* Ref.get(attempts)).get(attemptId)
+
+    if (handle === undefined) return
+
+    yield* Deferred.succeed(handle.dispose, undefined)
+    yield* Ref.update(attempts, (map) => {
+      const next = new Map(map)
+      next.delete(attemptId)
+
+      return next
+    })
+  })
+
+  const handleIntent = Effect.fn("ReviewHistory.handleIntent")(function*(intent: HistoryIntent) {
+    switch (intent.type) {
+      case "Open":
+        yield* open(intent.attemptId)
+
+        return
+      case "Send":
+        yield* send(intent)
+
+        return
+      case "Dispose":
+        yield* dispose(intent.attemptId)
+
+        return
+      case "StartTimer":
+        yield* startTimer(intent)
+
+        return
+      case "CancelTimer":
+        yield* cancelTimer(intent.attemptId, intent.timer)
+
+        return
+      case "CancelTimers":
+        yield* cancelTimersFor(intent.attemptId)
+
+        return
+      case "Report":
+        return
+    }
+  })
+
+  dispatch = Effect.fn("ReviewHistory.dispatch")(function*(event: HistoryEventPayload) {
+    const result = yield* Ref.modify(snapshot, (current) => {
+      const [next, effects] = transition(machine, current, event)
+
+      return [{ next, intents: intentsOf(effects) }, next] as const
+    })
+
+    for (const intent of result.intents) {
+      if (intent.type === "Report") yield* report(intent.problem)
+    }
+
+    for (const intent of result.intents) {
+      if (intent.type !== "Report") yield* handleIntent(intent)
+    }
+
+    if (result.next.context.settled) yield* Deferred.succeed(settled, undefined)
+  })
+
+  for (const intent of intentsOf(initialEffects)) {
+    if (intent.type === "Report") yield* report(intent.problem)
+  }
+
+  for (const intent of intentsOf(initialEffects)) {
+    if (intent.type !== "Report") yield* handleIntent(intent)
+  }
 
   yield* Effect.addFinalizer(() => Effect.gen(function*() {
-    yield* Ref.set(stopping, true)
-    yield* Queue.offer(wake, undefined)
-    const drained = yield* Deferred.await(stopped).pipe(Effect.interruptible, Effect.timeoutOption("500 millis"))
+    const deadline = yield* Effect.sleep("500 millis").pipe(Effect.as("timeout" as const), Effect.forkChild)
+    yield* dispatch({ type: "Stop" })
 
-    if (Option.isNone(drained)) yield* drop("worker")
-    yield* Fiber.interrupt(background)
-    yield* Ref.set(pending, empty)
+    const first = yield* Deferred.await(settled).pipe(
+      Effect.as("settled" as const),
+      Effect.raceFirst(Fiber.join(deadline)),
+    )
+
+    yield* Fiber.interrupt(deadline)
+
+    if (first === "timeout") {
+      const current = yield* Ref.get(snapshot)
+      yield* dispatch({ type: "FinalizeTimeout", attemptId: current.context.attemptId })
+      yield* Deferred.await(settled).pipe(Effect.timeoutOption("500 millis"))
+    }
+
+    const currentTimers = yield* Ref.get(timers)
+
+    for (const fiber of currentTimers.values()) yield* Fiber.interrupt(fiber)
+    yield* Ref.set(timers, new Map())
+
+    const currentAttempts = yield* Ref.get(attempts)
+
+    for (const handle of currentAttempts.values()) yield* Deferred.succeed(handle.dispose, undefined)
+    yield* Ref.set(attempts, new Map())
+    yield* Scope.close(workerScope, Exit.void)
   }))
 
   const observe = Effect.fn("ReviewHistory.observe")(function*(input: HistoryObservation) {
-    if (yield* Ref.get(stopping)) return
-    yield* Effect.gen(function*() {
-      const event = yield* Effect.try({ try: () => projectHistory(input, randomUUID()), catch: () => new HistoryProjectionError() })
+    const current = yield* Ref.get(snapshot)
 
-      if (event === undefined) {
-        yield* drop("oversized")
+    if (current.context.stopping) return
 
-        return
-      }
+    const projected = yield* Effect.try({
+      try: () => projectHistory(input, randomUUID()),
+      catch: () => new HistoryProjectionError(),
+    }).pipe(Effect.option)
 
-      const bytes = eventBytes(event)
+    if (Option.isNone(projected)) {
+      yield* dispatch({ type: "Observe", projectionFailed: true })
 
-      const accepted = yield* Ref.modify(pending, (current): readonly [boolean, Pending] => current.events.length >= HISTORY_QUEUE_ROWS || current.bytes + bytes > HISTORY_QUEUE_BYTES
-        ? [false, current]
-        : [true, { events: [...current.events, event], bytes: current.bytes + bytes }])
+      return
+    }
 
-      if (!accepted) yield* drop("overflow")
-      else yield* Queue.offer(wake, undefined)
-    }).pipe(Effect.catchTag("HistoryProjectionError", () => drop("worker")))
+    if (projected.value === undefined) {
+      yield* dispatch({ type: "Observe", oversized: true })
+
+      return
+    }
+
+    yield* dispatch({ type: "Observe", id: projected.value.id, bytes: eventBytes(projected.value), event: projected.value })
   })
 
   return { observe } satisfies HistoryObserver
