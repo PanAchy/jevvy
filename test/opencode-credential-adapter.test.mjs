@@ -7,6 +7,7 @@ import { join } from "node:path"
 import * as Effect from "effect/Effect"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import plugin from "../packages/permissions/src/opencode/index.ts"
+import { createOpenCodeShellFixture } from "./opencode-shell-fixture.mjs"
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -28,8 +29,7 @@ describe("OpenCode credential adapter", () => {
       vi.stubEnv("JEVVY_CONFIG", path)
       vi.stubEnv("OPENROUTER_API_KEY", mode === "environment-key" ? "fixture-env-key" : undefined)
 
-      const hooks = new Map()
-      const hook = (name, handler) => Effect.sync(() => { hooks.set(name, handler) })
+      const { tool, shell, permission, hasPermissionHook, evaluateShell } = createOpenCodeShellFixture()
       const active = vi.fn(() => Effect.succeed({ type: "credential", id: "cred_fixture", label: "fixture", method: mode === "oauth" ? "oauth" : "key" }))
 
       const resolve = vi.fn(() => Effect.succeed(mode === "oauth"
@@ -46,9 +46,9 @@ describe("OpenCode credential adapter", () => {
       yield* plugin.effect({
         rpc: { register: () => Effect.succeed({}) },
         command: { transform: () => Effect.void },
-        tool: { hook },
-        shell: { hook },
-        permission: { hook },
+        tool,
+        shell,
+        permission,
         session: { get: () => Effect.succeed({ agent: "build", location: { directory } }) },
         agent: { get: () => Effect.succeed({ data: { permissions: [] } }) },
         integration: { connection: { active, resolve } },
@@ -57,7 +57,7 @@ describe("OpenCode credential adapter", () => {
       if (mode === "oauth") {
         expect(active).toHaveBeenCalledExactlyOnceWith("openrouter")
         expect(resolve).not.toHaveBeenCalled()
-        expect(hooks.has("evaluate")).toBe(false)
+        expect(hasPermissionHook()).toBe(false)
 
         return
       }
@@ -70,12 +70,9 @@ describe("OpenCode credential adapter", () => {
         expect(resolve).not.toHaveBeenCalled()
       }
 
-      yield* hooks.get("execute.before")({ tool: "shell", sessionID: "ses_fixture", messageID: "msg_fixture", id: "call_fixture", input: { command: "pwd" } })
-      yield* hooks.get("create.before")({ command: "pwd", cwd: directory, timeout: 1000, shell: "/bin/bash", env: {} })
-
       const event = { sessionID: "ses_fixture", action: "shell", resources: ["pwd"], effect: "ask", source: { type: "tool", messageID: "msg_fixture", id: "call_fixture" } }
 
-      yield* hooks.get("evaluate")(event).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch))
+      yield* evaluateShell(event, "pwd", directory).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch))
 
       expect(event.effect).toBe("allow")
       expect(fetch).toHaveBeenCalledOnce()

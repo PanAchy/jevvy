@@ -11,7 +11,7 @@ import { apiKeyFromCredential, withOpenCodeCredential } from "./credential.ts"
 import { createEvaluate } from "./evaluate.ts"
 import { createHistoryObserver } from "../history/observer.ts"
 import { historyWorkersLayer } from "../history/history-transport.ts"
-import { createCommandCapture } from "./command-capture.ts"
+import { captureShellInvocation, commandFor, withShellCall } from "./command-capture.ts"
 import { hasExplicitAsk } from "./ask-rule.ts"
 import { createReviewControl } from "../review-control.ts"
 import type { ReviewControlError, ReviewSnapshot } from "../review-control.ts"
@@ -117,17 +117,20 @@ export default Plugin.define({
       },
     }).pipe(Effect.provide(historyWorkersLayer))
 
-    const capture = createCommandCapture()
+    yield* ctx.tool.transform((editor) => {
+      editor.update("shell", (shell) => {
+        const execute = shell.execute
 
-    yield* ctx.tool.hook("execute.before", capture.before)
-    yield* ctx.shell.hook("create.before", capture.shellBefore)
-    yield* ctx.tool.hook("execute.after", capture.after)
+        shell.execute = (input, call) => withShellCall(call, Effect.suspend(() => execute(input, call)))
+      })
+    })
+    yield* ctx.shell.hook("create.before", captureShellInvocation)
 
     const evaluate = createEvaluate(reviewer, {
       history: history === undefined ? undefined : { observer: history, provider: selected.provider },
       control,
       inspect: (event) => Effect.gen(function*() {
-        const command = capture.commandFor(event)
+        const command = yield* commandFor(event)
 
         if (command === undefined) return undefined
 

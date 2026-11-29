@@ -3,6 +3,7 @@ import { vi } from "vitest"
 import * as Effect from "effect/Effect"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import plugin from "../packages/permissions/src/opencode/index.ts"
+import { createOpenCodeShellFixture } from "./opencode-shell-fixture.mjs"
 import { withReviewAskFixture } from "./review-ask-fixture.ts"
 
 const catchAll = { action: "*", resource: "*", effect: "ask" }
@@ -47,8 +48,7 @@ describe("OpenCode nominated ask rules", () => {
 
       vi.stubEnv("JEVVY_CONFIG", configPath)
 
-      const hooks = new Map()
-      const hook = (name, handler) => Effect.sync(() => { hooks.set(name, handler) })
+      const { tool, shell, permission, evaluateShell } = createOpenCodeShellFixture()
       const session = vi.fn(() => Effect.succeed({ agent: "build", location: { directory }, permissions: scenario.sessionRules ?? [] }))
       const agent = vi.fn(() => Effect.succeed({ data: { permissions: scenario.agentRules ?? [catchAll] } }))
 
@@ -62,15 +62,12 @@ describe("OpenCode nominated ask rules", () => {
       yield* plugin.effect({
         rpc: { register: () => Effect.succeed({}) },
         command: { transform: () => Effect.void },
-        tool: { hook },
-        shell: { hook },
-        permission: { hook },
+        tool,
+        shell,
+        permission,
         session: { get: session },
         agent: { get: agent },
       })
-
-      yield* hooks.get("execute.before")({ tool: "shell", sessionID: "ses_fixture", messageID: "msg_fixture", id: "call_fixture", input: { command } })
-      yield* hooks.get("create.before")({ command, cwd: directory, timeout: 1000, shell: "/bin/bash", env: {} })
 
       const initial = {
         sessionID: "ses_fixture",
@@ -84,7 +81,7 @@ describe("OpenCode nominated ask rules", () => {
 
       const event = { ...initial }
 
-      yield* hooks.get("evaluate")(event).pipe(Effect.provideService(FetchHttpClient.Fetch, transport))
+      yield* evaluateShell(event, command, directory).pipe(Effect.provideService(FetchHttpClient.Fetch, transport))
 
       expect(event).toEqual({ ...initial, effect: scenario.expectedEffect })
       expect(transport).toHaveBeenCalledTimes(scenario.calls)

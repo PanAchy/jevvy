@@ -1,146 +1,148 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Deferred, Effect, Fiber } from "effect"
-import { createCommandCapture } from "../src/opencode/command-capture.ts"
+import * as Deferred from "effect/Deferred"
+import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
+import * as Fiber from "effect/Fiber"
+import { captureShellInvocation, commandFor, withShellCall } from "../src/opencode/command-capture.ts"
 
-const shellCall = (id: string, command: string, sessionID = "ses_one") => ({
-  tool: "shell",
+const toolCall = (id: string, sessionID = "ses_one") => ({ id, sessionID, messageID: "msg_one" })
+
+const request = ({ id, sessionID, messageID }: ReturnType<typeof toolCall>) => ({
   sessionID,
-  agent: "build",
-  messageID: "msg_one",
-  id,
-  input: { command },
+  source: { type: "tool", messageID, id },
 })
 
-const request = (id: string, sessionID = "ses_one") => ({
-  sessionID,
-  source: { type: "tool" as const, messageID: "msg_one", id },
+const shellInvocation = (command: string) => ({
+  command,
+  cwd: "/workspace",
+  timeout: 1000,
+  shell: "/bin/bash",
+  env: {},
 })
-
-const invocation = (command: string) => ({ command, cwd: "/workspace", timeout: 1000, shell: "/bin/bash", env: {} })
 
 describe("OpenCode shell command capture", () => {
-  it.effect("joins the final command to its permission request across simultaneous tool calls", () => Effect.gen(function*() {
-    const capture = createCommandCapture()
-    const first = shellCall("call_one", "echo hello && pnpm build")
-    const second = shellCall("call_two", "echo goodbye && pnpm test")
+  it.effect("reads the final command across child fibers after a later shell hook rewrites it", () => Effect.gen(function*() {
+    const call = toolCall("call")
+    const invocation = shellInvocation("echo original")
 
-    yield* capture.before(first)
-    yield* capture.shellBefore(invocation(first.input.command))
-    yield* capture.before(second)
-    yield* capture.shellBefore(invocation(second.input.command))
+    const command = yield* withShellCall(call, Effect.gen(function*() {
+      yield* Fiber.join(yield* Effect.forkChild(captureShellInvocation(invocation)))
+      invocation.command = "echo final && echo complete"
 
-    expect(capture.commandFor(request("call_one"))).toBe(first.input.command)
-    expect(capture.commandFor(request("call_two"))).toBe(second.input.command)
-
-    yield* capture.after(first)
-
-    expect(capture.commandFor(request("call_one"))).toBeUndefined()
-    expect(capture.commandFor(request("call_two"))).toBe(second.input.command)
-  }))
-
-  it.effect("reads the shell command after later tool and shell hooks rewrite it", () => Effect.gen(function*() {
-    const capture = createCommandCapture()
-    const call = shellCall("changed", "echo original")
-
-    yield* capture.before(call)
-    expect(capture.commandFor(request("changed"))).toBeUndefined()
-
-    call.input = { command: "echo changed by a later tool hook" }
-    const shell = invocation(call.input.command)
-    yield* capture.shellBefore(shell)
-    shell.command = "echo final command from a later shell hook"
-
-    expect(capture.commandFor(request("changed"))).toBe(shell.command)
-
-    yield* capture.after(call)
-    expect(capture.commandFor(request("changed"))).toBeUndefined()
-  }))
-
-  it.effect("keeps interleaved tool fibers correlated with their own shell invocations", () => Effect.gen(function*() {
-    const capture = createCommandCapture()
-    const firstReady = yield* Deferred.make<void>()
-    const secondReady = yield* Deferred.make<void>()
-    const first = shellCall("one", "echo one")
-    const second = shellCall("two", "echo two")
-
-    const one = yield* Effect.forkChild(Effect.gen(function*() {
-      yield* capture.before(first)
-      yield* Deferred.succeed(firstReady, undefined)
-      yield* Deferred.await(secondReady)
-      yield* capture.shellBefore(invocation(first.input.command))
+      return yield* Fiber.join(yield* Effect.forkChild(commandFor(request(call))))
     }))
 
-    const two = yield* Effect.forkChild(Effect.gen(function*() {
-      yield* Deferred.await(firstReady)
-      yield* capture.before(second)
-      yield* Deferred.succeed(secondReady, undefined)
-      yield* capture.shellBefore(invocation(second.input.command))
+    expect(command).toBe("echo final && echo complete")
+    expect(yield* commandFor(request(call))).toBeUndefined()
+  }))
+
+  it.effect("keeps concurrent calls with identical input text separate", () => Effect.gen(function*() {
+    const first = toolCall("call", "ses_one")
+    const second = toolCall("call", "ses_two")
+    const firstCaptured = yield* Deferred.make<void>()
+    const secondCaptured = yield* Deferred.make<void>()
+
+    const one = yield* Effect.forkChild(withShellCall(first, Effect.gen(function*() {
+      const invocation = shellInvocation("echo same")
+
+      yield* captureShellInvocation(invocation)
+      yield* Deferred.succeed(firstCaptured, undefined)
+      yield* Deferred.await(secondCaptured)
+      invocation.command = "echo first"
+
+      expect(yield* commandFor(request(second))).toBeUndefined()
+
+      return yield* commandFor(request(first))
+    })))
+
+    const two = yield* Effect.forkChild(withShellCall(second, Effect.gen(function*() {
+      yield* Deferred.await(firstCaptured)
+      yield* captureShellInvocation(shellInvocation("echo same"))
+      yield* Deferred.succeed(secondCaptured, undefined)
+
+      return yield* commandFor(request(second))
+    })))
+
+    expect(yield* Fiber.join(one)).toBe("echo first")
+    expect(yield* Fiber.join(two)).toBe("echo same")
+  }))
+
+  it.effect("ignores an unrelated shell invocation while a tool call is active", () => Effect.gen(function*() {
+    const call = toolCall("call")
+    const ready = yield* Deferred.make<void>()
+    const unrelated = yield* Deferred.make<void>()
+
+    const tool = yield* Effect.forkChild(withShellCall(call, Effect.gen(function*() {
+      yield* Deferred.succeed(ready, undefined)
+      yield* Deferred.await(unrelated)
+
+      expect(yield* commandFor(request(call))).toBeUndefined()
+
+      yield* captureShellInvocation(shellInvocation("echo same"))
+
+      return yield* commandFor(request(call))
+    })))
+
+    yield* Deferred.await(ready)
+    yield* captureShellInvocation(shellInvocation("echo same"))
+    yield* Deferred.succeed(unrelated, undefined)
+
+    expect(yield* Fiber.join(tool)).toBe("echo same")
+  }))
+
+  it.effect("requires the permission source to identify the wrapped tool call", () => Effect.gen(function*() {
+    const call = toolCall("call")
+
+    yield* withShellCall(call, Effect.gen(function*() {
+      yield* captureShellInvocation(shellInvocation("echo hello"))
+
+      expect(yield* commandFor({ sessionID: call.sessionID })).toBeUndefined()
+      expect(yield* commandFor(request(toolCall("other")))).toBeUndefined()
+      expect(yield* commandFor(request({ ...call, messageID: "msg_other" }))).toBeUndefined()
+      expect(yield* commandFor(request(call))).toBe("echo hello")
+    }))
+  }))
+
+  it.effect("abstains for multiple invocations in one tool call", () => Effect.gen(function*() {
+    const call = toolCall("call")
+
+    yield* withShellCall(call, Effect.gen(function*() {
+      yield* captureShellInvocation(shellInvocation("echo first"))
+      yield* captureShellInvocation(shellInvocation("echo second"))
+
+      expect(yield* commandFor(request(call))).toBeUndefined()
+    }))
+  }))
+
+  it.effect("abstains when a later hook clears the command", () => Effect.gen(function*() {
+    const call = toolCall("call")
+    const invocation = shellInvocation("echo hello")
+
+    yield* withShellCall(call, Effect.gen(function*() {
+      yield* captureShellInvocation(invocation)
+      invocation.command = " "
+
+      expect(yield* commandFor(request(call))).toBeUndefined()
+    }))
+  }))
+
+  it.effect("does not retain a rejected call when the same command is requested again", () => Effect.gen(function*() {
+    const declined = withShellCall(toolCall("declined"), Effect.gen(function*() {
+      yield* captureShellInvocation(shellInvocation("echo hello"))
+
+      return yield* Effect.die("declined")
     }))
 
-    yield* Fiber.join(one)
-    yield* Fiber.join(two)
+    expect(Exit.isFailure(yield* Effect.exit(declined))).toBe(true)
 
-    expect(capture.commandFor(request("one"))).toBe(first.input.command)
-    expect(capture.commandFor(request("two"))).toBe(second.input.command)
-  }))
+    const next = toolCall("next")
 
-  it.effect("refuses to guess when nested calls share a tool-call ID", () => Effect.gen(function*() {
-    const capture = createCommandCapture()
-    const first = shellCall("shared", "echo hello && pnpm build")
-    const second = shellCall("shared", "echo goodbye && pnpm test")
+    const command = yield* withShellCall(next, Effect.gen(function*() {
+      yield* captureShellInvocation(shellInvocation("echo hello"))
 
-    yield* capture.before(first)
-    yield* capture.shellBefore(invocation(first.input.command))
-    yield* capture.before(second)
-    yield* capture.shellBefore(invocation(second.input.command))
+      return yield* commandFor(request(next))
+    }))
 
-    expect(capture.commandFor(request("shared"))).toBeUndefined()
-
-    yield* capture.after(first)
-    expect(capture.commandFor(request("shared"))).toBeUndefined()
-
-    yield* capture.after(second)
-    expect(capture.commandFor(request("shared"))).toBeUndefined()
-  }))
-
-  it.effect("does not mix sessions or unmatched permission sources", () => Effect.gen(function*() {
-    const capture = createCommandCapture()
-    const first = shellCall("shared", "echo hello", "ses_one")
-    const second = shellCall("shared", "echo goodbye", "ses_two")
-
-    yield* capture.before(first)
-    yield* capture.shellBefore(invocation(first.input.command))
-    yield* capture.before(second)
-    yield* capture.shellBefore(invocation(second.input.command))
-
-    expect(capture.commandFor(request("shared", "ses_one"))).toBe("echo hello")
-    expect(capture.commandFor(request("shared", "ses_two"))).toBe("echo goodbye")
-    expect(capture.commandFor({ sessionID: "ses_one" })).toBeUndefined()
-  }))
-
-  it.effect("bounds unpaired captures and abstains for an evicted call", () => Effect.gen(function*() {
-    const capture = createCommandCapture()
-
-    for (let index = 0; index < 513; index++) {
-      yield* capture.before(shellCall(`call_${index}`, `echo ${index}`))
-      yield* capture.shellBefore(invocation(`echo ${index}`))
-    }
-
-    expect(capture.commandFor(request("call_0"))).toBeUndefined()
-    expect(capture.commandFor(request("call_512"))).toBe("echo 512")
-  }))
-
-  it.effect("abstains when a tool has multiple shell invocations or no complete command", () => Effect.gen(function*() {
-    const capture = createCommandCapture()
-    const call = shellCall("call", "echo hello")
-
-    yield* capture.before(call)
-    expect(capture.commandFor(request("call"))).toBeUndefined()
-
-    yield* capture.shellBefore(invocation("  "))
-    expect(capture.commandFor(request("call"))).toBeUndefined()
-
-    yield* capture.shellBefore(invocation("echo hello"))
-    expect(capture.commandFor(request("call"))).toBeUndefined()
+    expect(command).toBe("echo hello")
   }))
 })
