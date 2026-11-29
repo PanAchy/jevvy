@@ -14,6 +14,7 @@ import { loadJevvyConfig } from "../packages/permissions/src/config.ts"
 import plugin from "../packages/permissions/src/opencode/index.ts"
 import { acquireClaudeReviewer, createClaudeHookHandler, loadClaudeConfiguration } from "../packages/permissions/src/claude/hook.ts"
 import { permissionAllowOutput } from "../packages/permissions/src/claude/evaluate.ts"
+import { createOpenCodeShellFixture } from "./opencode-shell-fixture.mjs"
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -25,30 +26,24 @@ const questions = { harmful: {
 } }
 
 const openCodeReview = Effect.fn("Test.openCodeReview")(function*() {
-  const hooks = new Map()
-  const hook = (name, handler) => Effect.sync(() => { hooks.set(name, handler) })
+  const { tool, shell, permission, evaluateShell } = createOpenCodeShellFixture()
 
   yield* plugin.effect({
     rpc: { register: () => Effect.succeed({}) },
     command: { transform: () => Effect.void },
-    tool: { hook },
-    shell: { hook },
-    permission: { hook },
+    tool,
+    shell,
+    permission,
     session: { get: () => Effect.succeed({ agent: "build", location: { directory: "/workspace" } }) },
     agent: { get: () => Effect.succeed({ data: { permissions: [] } }) },
   })
-
-  yield* hooks.get("execute.before")({
-    tool: "shell", sessionID: "ses_test", messageID: "msg_test", id: "call_test", input: { command: "pwd" },
-  })
-  yield* hooks.get("create.before")({ command: "pwd", cwd: "/workspace", timeout: 1000, shell: "/bin/bash", env: {} })
 
   const event = {
     sessionID: "ses_test", action: "shell", resources: ["pwd"], effect: "ask",
     source: { type: "tool", messageID: "msg_test", id: "call_test" },
   }
 
-  yield* hooks.get("evaluate")(event)
+  yield* evaluateShell(event, "pwd", "/workspace")
 
   return event.effect === "allow"
 })

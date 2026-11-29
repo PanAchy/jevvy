@@ -1,108 +1,75 @@
 import type { ShellCreateBefore } from "@opencode/plugin/effect/shell"
-import { Effect, Option, Schema } from "effect"
+import * as Context from "effect/Context"
+import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
+import * as Schema from "effect/Schema"
 
-const ShellInput = Schema.Struct({ command: Schema.NonEmptyString })
+const decodeShellCommand = Schema.decodeUnknownOption(Schema.Struct({ command: Schema.NonEmptyString }))
 
-const decodeShellInput = Schema.decodeUnknownOption(ShellInput)
-
-const MAX_ACTIVE = 512
-
-interface ToolEvent {
-  readonly tool: string
+interface ToolCall {
   readonly sessionID: string
   readonly messageID: string
   readonly id: string
-  readonly input?: unknown
 }
 
-interface PermissionEvent {
+interface PermissionRequest {
   readonly sessionID: string
-  readonly source?: { readonly type: string; readonly messageID: string; readonly id: string }
-}
-
-interface ActiveCommand {
-  readonly event: ToolEvent
-  invocation?: ShellCreateBefore
-  count: number
-  ambiguous: boolean
-}
-
-const keyOf = (sessionID: string, messageID: string, id: string): string =>
-  JSON.stringify([sessionID, messageID, id])
-
-const commandOf = (input: unknown): string | undefined => {
-  const command = typeof input === "object" && input !== null ? (input as { command?: unknown }).command : undefined
-
-  return typeof command === "string" && command.trim().length > 0 ? command : undefined
-}
-
-export const createCommandCapture = () => {
-  const active = new Map<string, ActiveCommand>()
-
-  return {
-    before: Effect.fn("OpenCode.captureShellTool")(function*(event: ToolEvent) {
-      if (event.tool !== "shell") return
-
-      const key = keyOf(event.sessionID, event.messageID, event.id)
-      const current = active.get(key)
-
-      if (current === undefined) {
-        if (active.size >= MAX_ACTIVE) {
-          const oldest = active.keys().next().value
-
-          if (oldest !== undefined) active.delete(oldest)
-        }
-
-        active.set(key, { event, count: 1, ambiguous: false })
-      } else {
-        current.count += 1
-        current.ambiguous = true
-      }
-    }),
-    shellBefore: Effect.fn("OpenCode.captureShellInvocation")(function*(invocation: ShellCreateBefore) {
-      const command = commandOf(invocation)
-
-      if (command === undefined) return
-
-      const matches = [...active.values()].filter((entry) => commandOf(entry.event.input) === command)
-
-      if (matches.length !== 1) {
-        for (const entry of matches) entry.ambiguous = true
-
-        return
-      }
-
-      const [current] = matches
-
-      if (current.invocation !== undefined) {
-        current.ambiguous = true
-
-        return
-      }
-
-      // Keep the mutable host invocation, not a snapshot. Later shell hooks
-      // finish before the host scans this same object for permissions.
-      current.invocation = invocation
-    }),
-    after: Effect.fn("OpenCode.releaseShellTool")(function*(event: ToolEvent) {
-      if (event.tool !== "shell") return
-
-      const key = keyOf(event.sessionID, event.messageID, event.id)
-      const current = active.get(key)
-
-      if (current === undefined) return
-
-      current.count -= 1
-
-      if (current.count === 0) active.delete(key)
-    }),
-    commandFor(event: PermissionEvent): string | undefined {
-      if (event.source?.type !== "tool") return undefined
-
-      const current = active.get(keyOf(event.sessionID, event.source.messageID, event.source.id))
-      const command = current?.invocation && Option.getOrUndefined(decodeShellInput(current.invocation))?.command
-
-      return current?.ambiguous === false && command?.trim().length ? command : undefined
-    },
+  readonly source?: {
+    readonly type: string
+    readonly messageID: string
+    readonly id: string
   }
 }
+
+type CaptureState =
+  | { readonly kind: "waiting" }
+  | { readonly kind: "captured"; readonly invocation: ShellCreateBefore }
+  | { readonly kind: "unavailable" }
+
+interface Capture {
+  readonly call: ToolCall
+  state: CaptureState
+}
+
+class ShellCallCapture extends Context.Service<ShellCallCapture, Capture>()("jevvy/OpenCode/ShellCallCapture") {}
+
+export const withShellCall = Effect.fn("OpenCode.withShellCall")(function*<A, E, R>(
+  call: ToolCall,
+  execute: Effect.Effect<A, E, R>,
+) {
+  const capture: Capture = { call, state: { kind: "waiting" } }
+
+  return yield* execute.pipe(
+    Effect.provideService(ShellCallCapture, capture),
+    Effect.ensuring(Effect.sync(() => {
+      capture.state = { kind: "unavailable" }
+    })),
+  )
+})
+
+export const captureShellInvocation = Effect.fn("OpenCode.captureShellInvocation")(function*(invocation: ShellCreateBefore) {
+  const capture = Option.getOrUndefined(yield* Effect.serviceOption(ShellCallCapture))
+
+  if (capture === undefined) return
+
+  capture.state = capture.state.kind === "waiting"
+    ? { kind: "captured", invocation }
+    : { kind: "unavailable" }
+})
+
+export const commandFor = Effect.fn("OpenCode.commandForPermission")(function*(request: PermissionRequest) {
+  if (request.source?.type !== "tool") return undefined
+
+  const capture = Option.getOrUndefined(yield* Effect.serviceOption(ShellCallCapture))
+
+  if (capture?.state.kind !== "captured") return undefined
+
+  const { call, state } = capture
+
+  if (call.sessionID !== request.sessionID || call.messageID !== request.source.messageID || call.id !== request.source.id)
+    return undefined
+
+  const command = Option.getOrUndefined(decodeShellCommand(state.invocation))?.command
+
+  return command?.trim().length ? command : undefined
+})
