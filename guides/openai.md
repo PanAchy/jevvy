@@ -22,4 +22,4 @@ Each requested question must receive its named predicate answer in the documente
 
 ## Calibration
 
-Jevvy's default questions and thresholds are calibrated for Jev, not `gpt-6-luna`. Configure and calibrate `permissions.questions` before relying on auto-approval. Without that setting, Jevvy uses the unchanged Jev defaults. See the README's [approval policy](../README.md#approval-policy) and [calibration instructions](../README.md#calibrate-custom-questions).
+Jevvy's default questions and thresholds are calibrated for Jev, not `gpt-6-luna`. Configure and calibrate `permissions.questions` before relying on auto-approval. Without that setting, Jevvy uses the unchanged Jev defaults. See the [approval policy](configuration.md#approval-policy) and [calibration instructions](configuration.md#calibrate-custom-questions).

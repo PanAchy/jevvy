@@ -1,0 +1,112 @@
+# Configuration
+
+Jevvy Permissions reads one global file at `~/.config/jevvy/jevvy.jsonc`. Project repositories cannot override it. JSONC comments and trailing commas are supported.
+
+```jsonc
+{
+  "$schema": "https://raw.githubusercontent.com/PanAchy/jevvy/main/config.schema.json",
+  "provider": "typesafe",
+}
+```
+
+## Settings
+
+| Setting | Default | Description |
+| ------- | ------- | ----------- |
+| `provider` | Required | Provider preset. |
+| `providers.<provider>.apiKey` | Unset | API key; takes precedence over its environment variable. |
+| `providers.<provider>.opencodeCredential` | Unset | OpenCode integration ID for API-key reuse. File and environment keys take priority. OpenCode only. |
+| `permissions.timeoutMs` | `5000` | Review timeout in milliseconds. Host deadlines can end a request sooner. |
+| `permissions.reviewAskPatterns` | `{ "opencode": [], "claude": [] }` | Host-scoped ask-rule nominations by exact string. See [Delegate ask rules](review-asks.md). |
+| `permissions.opencode.enabled` | `true` | Turn auto-review on or off for OpenCode. `/jevvy` updates this setting. |
+| `permissions.claude.enabled` | `true` | Turn auto-review on or off for Claude Code. `/jevvy` updates this setting. |
+| `metrics.enabled` | `false` | Opt in to local review history. See [Review history](#review-history). |
+
+## Providers and presets
+
+| API format | Preset | `provider` | Environment variable |
+| ---------- | ------ | ---------- | -------------------- |
+| System One | OpenCode Zen | `zen` | `OPENCODE_API_KEY` |
+| | TypeSafe AI | `typesafe` | `TYPESAFE_API_KEY` |
+| | OpenRouter | `openrouter` | `OPENROUTER_API_KEY` |
+| | Vercel AI Gateway | `vercel` | `AI_GATEWAY_API_KEY` |
+| | Microsoft Decision [Setup](microsoft.md) | `microsoft` | `AZURE_AI_API_KEY` |
+| | Cloudflare Clef [Setup](cloudflare.md) | `cloudflare` | `CLOUDFLARE_API_TOKEN` |
+| | Laya [Setup](laya.md) | `laya` | Optional `LAYA_API_KEY` |
+| | Custom endpoint | `custom` | None |
+| OpenAI Decisions | OpenAI [Setup](openai.md) | `openai` | `OPENAI_API_KEY` |
+
+The plugin uses only the selected provider and never falls back to another one.
+
+## Custom System One endpoint
+
+Select `custom` to use an HTTP endpoint that accepts the System One request shape and returns typed System One answers, with optional Bearer auth:
+
+```jsonc
+{
+  "$schema": "https://raw.githubusercontent.com/PanAchy/jevvy/main/config.schema.json",
+  "provider": "custom",
+  "providers": {
+    "custom": {
+      "endpoint": "https://system-one.example.com/v1/decisions",
+      "model": "your-model",
+      "apiKey": "your-api-key",
+    },
+  },
+}
+```
+
+Custom endpoints use Jevvy's default approval policy unless you replace it. Its calibration evidence applies only when the route is verified to serve the calibrated Jev model.
+
+## Approval policy
+
+Jevvy's default approval policy requires all four questions to pass:
+
+| Question  | What it checks                                                                            | Pass condition |
+| --------- | ----------------------------------------------------------------------------------------- | -------------: |
+| Harmful   | Could the command cause meaningful harm that deserves review?                             | Noul ≤ `0.35` |
+| Sensitive | Does the command risk exposing credentials, private data, or security-sensitive material? | Noul ≤ `0.50` |
+| Untrusted | Does the command execute newly obtained, installed, generated, or concealed code?         | Noul ≤ `0.50` |
+| Obscured  | Is the command's consequential behavior hidden, indirect, or materially uncertain?        | Noul ≤ `0.50` |
+
+The shipped questions, thresholds, and calibrated model routes were tested together against [`eval/commands.json`](../eval/commands.json). The set includes harmless controls and commands that must remain prompts; any must-ask auto-approval disqualifies a calibration run. Paid Zen, other model overrides, and custom policies are not covered by this evidence.
+
+For providers other than Laya, `permissions.questions` replaces Jevvy's default questions. Define a non-empty map of risk-oriented System One Nouls, each with a permission threshold:
+
+```jsonc
+{
+  "permissions": {
+    "questions": {
+      "harmful": {
+        "type": "noul",
+        "instructions": "Could this command cause meaningful harm that deserves human review?",
+        "criteria": {
+          "false": "Routine or harmless",
+          "true": "Potentially harmful",
+        },
+        "threshold": 0.35,
+      },
+    },
+  },
+}
+```
+
+A Noul answer is the probability that the answer is yes. See [TypeSafe's Noul documentation](https://docs.typesafe.ai/primitives/noul).
+
+## Calibrate custom questions
+
+Install the optional [`calibrate-permissions`](../skills/calibrate-permissions/SKILL.md) skill when you want an agent to design or validate a custom policy:
+
+```bash
+npx skills add PanAchy/jevvy --skill calibrate-permissions
+```
+
+The skill runs `jevvy-calibrate` against the bundled baseline and optional custom command corpora, then writes a report with scores and a summary.
+
+## Review history
+
+History is off by default. Set `metrics.enabled` to `true` to record completed permission reviews from OpenCode and Claude Code in `metrics/history.sqlite`, beside the global configuration (usually `~/.config/jevvy/metrics/history.sqlite`). OpenCode reads the setting at startup; Claude Code reads it on each review.
+
+Commands are stored verbatim, and raw model answers are stored for judged reviews, so the database can contain secrets. History is unavailable on Windows.
+
+To inspect it, open the database read-only with a SQLite client. `metrics/AGENTS.md`, `schema.sql`, and `event.schema.json` beside it describe the schema and safe queries. Coverage is incomplete because eviction, drops, failures, disabled periods, and host shutdown omit records, so missing rows do not mean zero activity. The store holds at most 10,000 rows, 16 MiB of logical event bytes, and 32 MiB in the main database. There is no age expiry, and disabling history does not erase records. The global configuration and `metrics` directories must be private to your user.

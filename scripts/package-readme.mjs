@@ -45,16 +45,16 @@ const createReadme = () => {
     "https://raw.githubusercontent.com/PanAchy/jevvy/main/assets/jevvy-permission-flow-light.png",
   )
 
-  const withCalibrationCorpus = replaceOne(
+  const withToggleDemo = replaceOne(
     withLightPermissionFlow,
-    "./eval/commands.json",
-    "https://github.com/PanAchy/jevvy/blob/main/eval/commands.json",
+    "./assets/jevvy-toggle.gif",
+    "https://raw.githubusercontent.com/PanAchy/jevvy/main/assets/jevvy-toggle.gif",
   )
 
   return replaceOne(
-    withCalibrationCorpus,
-    "./skills/calibrate-permissions/SKILL.md",
-    "https://github.com/PanAchy/jevvy/blob/main/skills/calibrate-permissions/SKILL.md",
+    withToggleDemo,
+    "./assets/jevvy-indicator.svg",
+    "https://raw.githubusercontent.com/PanAchy/jevvy/main/assets/jevvy-indicator.svg",
   )
 }
 
