@@ -70,7 +70,7 @@ describe("installer preflight", () => {
 
       const spawner = ChildProcessSpawner.make((command) => Effect.sync(() => {
         if (!("command" in command)) throw new Error("unexpected pipeline")
-        commands.push(`${command.command} ${command.args.join(" ")}`)
+        commands.push([command.command, ...command.args].join(" "))
 
         return handle(version)
       }))

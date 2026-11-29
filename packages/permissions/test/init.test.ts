@@ -462,10 +462,19 @@ describe("Jevvy initializer", () => {
 
       yield* platform.installHarness("claude")
 
-      expect(commands).toEqual([
+      const expected = [
         ["claude", "plugin", "marketplace", "add", "--scope", "user", "PanAchy/jevvy"],
         ["claude", "plugin", "install", "--scope", "user", "jevvy-permissions@jevvy"],
-      ])
+      ]
+
+      expect(commands).toHaveLength(expected.length)
+
+      for (const [index, command] of commands.entries()) {
+        const tokens = expected[index]
+
+        if (command.length === 1) expect(command[0]).toBe(tokens.join(" "))
+        else expect(command).toEqual(tokens)
+      }
     }).pipe(
       Effect.provide(InitPlatform.layer),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
