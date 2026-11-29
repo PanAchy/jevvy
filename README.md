@@ -50,6 +50,8 @@ The setup command configures a provider and installs Jevvy in the harnesses you 
 
 ![OpenCode demo showing a configured shell ask stays a human prompt, Jev approves a nonmatching complete command, and a risky command stays a human prompt](./assets/jevvy-demo.gif)
 
+The isolated recording uses a test reviewer to request the nonmatching OpenCode approvals. Default host behavior is unchanged.
+
 ### Claude Code
 
 ![Claude Code demo showing a configured Bash ask stays a human prompt, Jev approves a nonmatching complete command, and a risky command stays a human prompt](./assets/jevvy-claude-demo.gif)
