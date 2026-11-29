@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as Option from "effect/Option"
+import * as Queue from "effect/Queue"
 import * as Ref from "effect/Ref"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
@@ -103,6 +104,7 @@ export const createHistoryObserver = Effect.fn("ReviewHistory.createObserver")(f
   const settled = yield* Deferred.make<void>()
   const timers = yield* Ref.make(new Map<string, Fiber.Fiber<void>>())
   const attempts = yield* Ref.make(new Map<number, AttemptHandle>())
+  const faults = yield* Queue.unbounded<number>()
 
   const timerKey = (attemptId: number, timer: HistoryTimer) => `${attemptId}:${timer}`
 
@@ -183,7 +185,10 @@ export const createHistoryObserver = Effect.fn("ReviewHistory.createObserver")(f
   })
 
   const runAttempt = Effect.fn("ReviewHistory.runAttempt")(function*(attemptId: number, handle: AttemptHandle) {
-    const worker = yield* workers.open(options.configPath, dispatch({ type: "TerminationFailed" }))
+    const worker = yield* workers.open(options.configPath, dispatch({ type: "TerminationFailed" }), () => {
+      if (!handle.retiring) Queue.offerUnsafe(faults, attemptId)
+    })
+
     yield* Deferred.succeed(handle.worker, worker)
 
     const outcome = yield* worker.run((raw) => Effect.gen(function*() {
@@ -313,6 +318,12 @@ export const createHistoryObserver = Effect.fn("ReviewHistory.createObserver")(f
 
     if (result.next.context.settled) yield* Deferred.succeed(settled, undefined)
   })
+
+  yield* Queue.take(faults).pipe(
+    Effect.flatMap((attemptId) => dispatch({ type: "Failure", attemptId, kind: "worker" })),
+    Effect.forever,
+    Effect.forkIn(workerScope),
+  )
 
   for (const intent of intentsOf(initialEffects)) {
     if (intent.type === "Report") yield* report(intent.problem)

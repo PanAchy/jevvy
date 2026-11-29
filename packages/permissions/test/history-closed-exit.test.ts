@@ -23,6 +23,11 @@ parentPort.on('message', (frame) => {
     if (scenario === 'malformed-after-close') parentPort.postMessage([1, { _tag: 'Stored', sequence: 'invalid' }])
     if (scenario === 'bad-frame-after-close') parentPort.postMessage(['invalid'])
     if (scenario === 'throw-after-close') setTimeout(() => { throw new Error('fixture after Closed') }, 10)
+    if (scenario === 'throw-after-close-slow') {
+      const { pbkdf2 } = require('node:crypto')
+      pbkdf2('fixture', 'fixture', 1100000, 32, 'sha256', () => {})
+      throw new Error('fixture after Closed')
+    }
     if (scenario === 'normal' || scenario === 'malformed-after-close' || scenario === 'bad-frame-after-close') parentPort.close()
     if (scenario === 'nonzero' || scenario === 'duplicate') process.exit(23)
   }
@@ -36,6 +41,7 @@ const scenarios = [
   { name: "unsolicited close acknowledgement", scenario: "spurious", exitCode: 23, kinds: ["worker"] },
   { name: "duplicate acknowledgement after close", scenario: "duplicate", exitCode: 23, kinds: ["worker"] },
   { name: "thrown error after close", scenario: "throw-after-close", exitCode: 1, kinds: ["worker"] },
+  { name: "thrown error after close with slow cleanup", scenario: "throw-after-close-slow", exitCode: 1, kinds: ["worker"] },
   { name: "malformed reply after close", scenario: "malformed-after-close", exitCode: 0, kinds: ["worker"] },
   { name: "invalid frame after close", scenario: "bad-frame-after-close", exitCode: 0, kinds: ["worker"] },
   { name: "owner termination after close", scenario: "owner-termination", exitCode: 1, kinds: [] },

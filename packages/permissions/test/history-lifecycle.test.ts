@@ -453,6 +453,85 @@ describe("history worker lifecycle", () => {
     yield* Fiber.join(life)
   }))
 
+  it.effect("a fault received before owner retirement reports before run cleanup", () => Effect.gen(function*() {
+    const opened = yield* Queue.unbounded<{
+      readonly ready: Deferred.Deferred<void>
+      readonly sent: Queue.Queue<HistoryCommand>
+      readonly receive: Ref.Ref<unknown>
+    }>()
+
+    const faultCallback = yield* Deferred.make<() => void>()
+    const finish = yield* Deferred.make<void>()
+    const problems: Array<string | undefined> = []
+
+    const service = HistoryWorkers.of({
+      open: (_config, _termination, workerFault) => Effect.gen(function*() {
+        const ready = yield* Deferred.make<void>()
+        const sent = yield* Queue.unbounded<HistoryCommand>()
+        const receive = yield* Ref.make<unknown>(undefined)
+        yield* Deferred.succeed(faultCallback, workerFault)
+        yield* Queue.offer(opened, { ready, sent, receive })
+
+        return {
+          send: (command) => Queue.offer(sent, command),
+          run: (handler, options) => Effect.gen(function*() {
+            yield* Ref.set(receive, handler)
+            yield* Deferred.await(ready)
+            yield* options?.onSpawn ?? Effect.void
+            yield* Deferred.await(finish)
+
+            return yield* Effect.never
+          }),
+        }
+      }),
+    })
+
+    const published = yield* Deferred.make<HistoryObserver | undefined>()
+    const stop = yield* Deferred.make<void>()
+
+    const life = yield* Effect.scoped(Effect.gen(function*() {
+      const observer = yield* createHistoryObserver({
+        enabled: true,
+        lifetime: "invocation",
+        configPath: "unused",
+        report: (message) => { problems.push(message) },
+      }).pipe(Effect.provideService(HistoryWorkers, service))
+
+      yield* Deferred.succeed(published, observer)
+      yield* Deferred.await(stop)
+    })).pipe(Effect.forkChild)
+
+    const observer = yield* Deferred.await(published)
+
+    if (observer === undefined) throw new Error("missing observer")
+
+    yield* observer.observe(observation())
+    const attempt = yield* Queue.take(opened)
+    yield* Deferred.succeed(attempt.ready, undefined)
+    const append = yield* Queue.take(attempt.sent)
+    const receive = yield* Ref.get(attempt.receive)
+
+    // SAFETY: the fake worker stores only the observer reply handler in this cell.
+    yield* (receive as ReplyReceiver)(HistoryReply.cases.Stored.make({ sequence: append.sequence }))
+    yield* TestClock.adjust("1 millis")
+    yield* Deferred.succeed(stop, undefined)
+    yield* TestClock.adjust("1 millis")
+    const close = yield* Queue.take(attempt.sent)
+    expect(HistoryCommand.guards.Close(close)).toBe(true)
+
+    // SAFETY: the fake worker stores only the observer reply handler in this cell.
+    yield* (receive as ReplyReceiver)(HistoryReply.cases.Closed.make({ sequence: close.sequence }))
+    yield* TestClock.adjust("1 millis")
+    const workerFault = yield* Deferred.await(faultCallback)
+    workerFault()
+    yield* TestClock.adjust("1 millis")
+    expect(problems.some((message) => message?.includes("worker"))).toBe(true)
+
+    yield* Deferred.succeed(finish, undefined)
+    yield* TestClock.adjust("600 millis")
+    yield* Fiber.join(life)
+  }))
+
   it.effect("Windows reports unsupported platform without acquiring a worker", () => Effect.gen(function*() {
     const descriptor = Object.getOwnPropertyDescriptor(process, "platform")
     const reports: Array<string | undefined> = []
