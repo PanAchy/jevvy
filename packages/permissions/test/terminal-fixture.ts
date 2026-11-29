@@ -13,12 +13,20 @@ export const enter = key("return", "\r")
 
 export const textKeys = (value: string) => [...value].map((character) => key(character, character))
 
+export const terminalSize = (columns: number, rows: number) => Effect.gen(function*() {
+  const size = yield* Queue.make<Terminal.Size, Cause.Done>()
+
+  yield* Queue.offer(size, { columns, rows })
+
+  return size
+})
+
 export const scriptedTerminal = (stages: readonly (readonly Terminal.UserInput[])[], columns = 90, rows = 40) => {
   const frames: string[] = []
   let stage = 0
 
   const terminal = Terminal.make({
-    columns: Effect.succeed(columns), rows: Effect.succeed(rows),
+    columns: Effect.succeed(columns), rows: Effect.succeed(rows), size: terminalSize(columns, rows),
     readLine: Effect.die("unexpected line input"),
     readInput: Effect.gen(function*() {
       const events = stages[stage++]

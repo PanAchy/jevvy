@@ -53,8 +53,8 @@ describe("installer preflight", () => {
     ] as const) {
       const command = harnessCommand(harness, args, { platform: "win32" })
 
-      expect(command.command).toBe(harness)
-      expect(command.args).toEqual(args)
+      expect(command.command).toBe(`${harness} ${args.join(" ")}`)
+      expect(command.args).toEqual([])
       expect(command.options.shell).toBe(true)
       expect(command.options.stdin).toBe("pipe")
       expect(command.options.stdout).toBe("pipe")

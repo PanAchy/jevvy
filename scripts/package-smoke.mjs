@@ -364,15 +364,15 @@ try {
   const platformNodeSharedVersions = [...collectDependencyVersions(dependencyTree.dependencies, "@effect/platform-node-shared")]
 
   ensure(
-    effectVersions.length === 1 && effectVersions[0] === "4.0.1",
+    effectVersions.length === 1 && effectVersions[0] === "4.1.0",
     `installed dependency tree exposes unexpected Effect versions: ${effectVersions.join(", ")}`,
   )
   ensure(
-    platformNodeVersions.length === 1 && platformNodeVersions[0] === "4.0.1",
+    platformNodeVersions.length === 1 && platformNodeVersions[0] === "4.1.0",
     `installed dependency tree exposes unexpected platform-node versions: ${platformNodeVersions.join(", ")}`,
   )
   ensure(
-    platformNodeSharedVersions.length === 1 && platformNodeSharedVersions[0] === "4.0.1",
+    platformNodeSharedVersions.length === 1 && platformNodeSharedVersions[0] === "4.1.0",
     `installed dependency tree exposes unexpected platform-node-shared versions: ${platformNodeSharedVersions.join(", ")}`,
   )
 

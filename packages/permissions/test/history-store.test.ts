@@ -56,7 +56,7 @@ const withSql = <A, E, R>(execute: SqlConnection.Connection["execute"], use: Eff
     executeValuesUnprepared: () => Effect.die("unexpected values"),
   }
 
-  const sql = yield* SqlClient.make({ acquirer: Effect.succeed(connection), compiler: Statement.makeCompilerSqlite(), spanAttributes: [] })
+  const sql = yield* SqlClient.make({ acquirer: Effect.succeed(connection), compiler: Statement.makeCompilerSqlite(), driver: "sqlite-node", spanAttributes: [] })
 
   return yield* use.pipe(Effect.provideService(SqlClient.SqlClient, sql))
 }).pipe(Effect.provide(Reactivity.layer))

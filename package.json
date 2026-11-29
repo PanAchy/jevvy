@@ -37,25 +37,25 @@
     "@changesets/changelog-github": "1.0.1",
     "@changesets/cli": "^3.0.3",
     "@effect/tsgo": "0.51.1",
-    "@effect/vitest": "4.0.1",
-    "@opentui/core": "0.7.0",
-    "@opentui/solid": "0.7.0",
+    "@effect/vitest": "4.1.0",
+    "@opentui/core": "0.9.9",
+    "@opentui/solid": "0.9.9",
     "@oxlint/plugins": "1.83.0",
     "@types/node": "^22.20.3",
     "@types/proper-lockfile": "4.1.4",
-    "effect": "4.0.1",
+    "effect": "4.1.0",
     "esbuild": "^0.25.10",
     "oxlint": "1.83.0",
     "oxlint-tsgolint": "7.0.2001",
-    "solid-js": "1.9.12",
+    "solid-js": "1.9.17",
     "typescript": "7.0.2",
     "vite": "7.3.7",
     "vite-plugin-solid": "2.11.10",
     "vitest": "5.0.4"
   },
   "overrides": {
-    "solid-js@1.9.12": {
-      "seroval": "1.6.9"
+    "solid-js@1.9.17": {
+      "seroval": "1.6.12"
     }
   },
   "engines": {

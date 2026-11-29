@@ -440,7 +440,7 @@ describe("Jevvy initializer", () => {
     const spawner = ChildProcessSpawner.make((command) => Effect.sync(() => {
       if (!("command" in command)) throw new Error("unexpected command pipeline")
 
-      commands.push([command.command, ...command.args])
+      commands.push([command.command, ...command.args.map((arg) => Redacted.isRedacted(arg) ? Redacted.value(arg) : arg)])
 
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),

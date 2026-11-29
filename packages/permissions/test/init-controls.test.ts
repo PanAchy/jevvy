@@ -11,7 +11,7 @@ import * as Terminal from "effect/Terminal"
 import stringWidth from "string-width"
 import * as Controls from "../src/init/controls.ts"
 import { clearFrame, graphemes, wrapText } from "../src/init/layout.ts"
-import { enter, key, scriptedTerminal, textKeys } from "./terminal-fixture.ts"
+import { enter, key, scriptedTerminal, terminalSize, textKeys } from "./terminal-fixture.ts"
 
 describe("setup controls", () => {
   const searchChoices = [
@@ -256,7 +256,7 @@ describe("setup controls", () => {
       yield* Queue.end(input)
 
       const terminal = Terminal.make({
-        columns: Effect.succeed(80), rows: Effect.succeed(20), readLine: Effect.die("unused"), readInput: Effect.succeed(input),
+        columns: Effect.succeed(80), rows: Effect.succeed(20), size: terminalSize(80, 20), readLine: Effect.die("unused"), readInput: Effect.succeed(input),
         display: (frame) => Effect.sync(() => { frames.push(frame) }),
       })
 
@@ -280,7 +280,7 @@ describe("setup controls", () => {
     let columns = 80
 
     const terminal = Terminal.make({
-      columns: Effect.sync(() => columns), rows: Effect.succeed(20), readLine: Effect.die("unused"), readInput: Effect.succeed(input),
+      columns: Effect.sync(() => columns), rows: Effect.succeed(20), size: terminalSize(80, 20), readLine: Effect.die("unused"), readInput: Effect.succeed(input),
       display: (frame) => Effect.gen(function*() {
         frames.push(frame)
 
