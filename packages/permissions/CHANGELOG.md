@@ -1,5 +1,27 @@
 # @jevvy/permissions
 
+## 0.10.0
+
+### Breaking changes
+
+- [#85](https://github.com/PanAchy/jevvy/pull/85) [`4b08496`](https://github.com/PanAchy/jevvy/commit/4b08496530c597d5ddedf43d204e16219c6d7367) - The OpenCode integration now requires OpenCode 2.2.2 or newer. If you cannot upgrade from OpenCode 2.0.27 through 2.2.1, pin Jevvy Permissions to 0.9.0. Claude Code support is unchanged.
+
+### Fixes
+
+- [#80](https://github.com/PanAchy/jevvy/pull/80) [`88df3aa`](https://github.com/PanAchy/jevvy/commit/88df3aa9f88ced1d67fef88999d4848b14461a75) Thanks [@VesperQuartz](https://github.com/VesperQuartz)! - Restore shell permission reviews on OpenCode 2.4 without changing which requests stay with OpenCode.
+
+- [#83](https://github.com/PanAchy/jevvy/pull/83) [`83d71f1`](https://github.com/PanAchy/jevvy/commit/83d71f16d49ddb01c00d285bc0283d3f33af8a3c) - Align the plugin with the OpenCode 2.4.3 SDK.
+
+- [#82](https://github.com/PanAchy/jevvy/pull/82) [`7df0b9d`](https://github.com/PanAchy/jevvy/commit/7df0b9d4f7c582f60081e8a6b09bb306251a32fc) - Simplify setup documentation and fix missing indicator and toggle images in the npm README.
+
+### Reliability
+
+- [#84](https://github.com/PanAchy/jevvy/pull/84) [`4e4aef0`](https://github.com/PanAchy/jevvy/commit/4e4aef032c79081d9bb0293ea28140ec8f1a84d2) - Fix review history warnings: successful shutdowns no longer report incomplete history, and worker failures still do without misleading overflow warnings.
+
+### Configuration
+
+- [#78](https://github.com/PanAchy/jevvy/pull/78) [`a8246bc`](https://github.com/PanAchy/jevvy/commit/a8246bcfd73d8886578820664f014fa630e355fa) - Document the review indicators and `/jevvy` toggle with updated demos. The OpenCode Desktop indicator remains experimental.
+
 ## 0.9.0
 
 ### New providers
