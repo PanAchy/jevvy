@@ -29,7 +29,7 @@ Claude Code's command hook sees readable ask settings only. Managed, command-lin
 ## Requirements
 
 - Node.js 22.19 or newer.
-- OpenCode 2.0.27 or newer, Claude Code, or both. Claude-only use does not require OpenCode.
+- OpenCode 2.2.2 or newer, Claude Code, or both. Claude-only use does not require OpenCode.
 
 ## Quickstart
 

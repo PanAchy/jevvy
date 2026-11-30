@@ -12,7 +12,7 @@ import { checkHistoryCoverage, inspectHistory, loadHistoryCodec, readHistoryTrac
 
 const root = "/tmp/jevvy-opencode-smoke"
 
-const opencodeVersion = process.env.JEVVY_OPENCODE_VERSION ?? "2.2.4"
+const opencodeVersion = process.env.JEVVY_OPENCODE_VERSION ?? "2.4.3"
 
 const project = join(root, "project")
 

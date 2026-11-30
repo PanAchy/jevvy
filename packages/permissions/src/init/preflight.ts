@@ -16,13 +16,18 @@ const VersionNumber = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: N
 
 const decodeVersionParts = Schema.decodeUnknownOption(Schema.Tuple([VersionNumber, VersionNumber, VersionNumber]))
 
+const requirement = "The OpenCode integration in Jevvy Permissions 0.10.0 and newer requires OpenCode 2.2.2 or newer."
+
+const cliScope = "This checks the CLI on PATH, not a separate desktop app or remote server."
+
 export const opencodeCompatibilityWarning = (output: string): string | undefined => {
   const decoded = decodeVersion(output.trim().replace(/^opencode v/, ""))
 
   if (Option.isNone(decoded)) {
     return [
-      "Could not verify the OpenCode CLI version. The OpenCode integration requires 2.0.27 or newer starting in Jevvy Permissions 0.6.0.",
-      "This checks the CLI on PATH, not a separate desktop app or remote server.",
+      "Could not verify the OpenCode CLI version.",
+      requirement,
+      cliScope,
     ].join("\n")
   }
 
@@ -31,14 +36,18 @@ export const opencodeCompatibilityWarning = (output: string): string | undefined
   if (Option.isNone(parts)) return opencodeCompatibilityWarning("")
   const [major, minor, patch] = parts.value
 
-  if (major > 2 || major === 2 && (minor > 0 || patch >= 27)) return undefined
+  if (major > 2 || major === 2 && (minor > 2 || minor === 2 && patch >= 2)) return undefined
+
+  const previousVersion = major === 2
+    ? minor > 0 || patch >= 27 ? "0.9.0" : "0.5.1"
+    : undefined
 
   return [
     `Detected OpenCode ${decoded.value}.`,
-    "Starting in 0.6.0, the OpenCode integration in Jevvy Permissions requires OpenCode 2.0.27 or newer.",
+    requirement,
     "Upgrade OpenCode, then run setup again.",
-    ...(major === 2 ? ["To stay on this OpenCode version: opencode plugin add @jevvy/permissions@0.5.1"] : []),
-    "This checks the CLI on PATH, not a separate desktop app or remote server.",
+    ...(previousVersion === undefined ? [] : [`To stay on this OpenCode version: opencode plugin add @jevvy/permissions@${previousVersion}`]),
+    cliScope,
   ].join("\n")
 }
 
