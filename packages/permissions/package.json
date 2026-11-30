@@ -62,7 +62,8 @@
     "effect": "4.1.0",
     "jsonc-parser": "^3.3.1",
     "proper-lockfile": "4.1.2",
-    "string-width": "^8.3.0"
+    "string-width": "^8.3.0",
+    "xstate": "6.0.0-beta.6"
   },
   "peerDependencies": {
     "@opentui/core": ">=0.7.0",
