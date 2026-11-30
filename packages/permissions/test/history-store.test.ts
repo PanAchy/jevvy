@@ -1,9 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
-import { chmod, link, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
-import { join } from "node:path"
-import { tmpdir } from "node:os"
 import { randomUUID } from "node:crypto"
 import type { Stats } from "node:fs"
+import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient"
 import * as Effect from "effect/Effect"
 import * as Cause from "effect/Cause"
 import * as Clock from "effect/Clock"
@@ -18,24 +16,13 @@ import * as SqlClient from "effect/sql/SqlClient"
 import * as SqlError from "effect/sql/SqlError"
 import * as Statement from "effect/sql/Statement"
 import type * as SqlConnection from "effect/sql/SqlConnection"
-import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient"
 import { HISTORY_LOGICAL_BYTES, HISTORY_ROWS, HistoryEvent, decodeHistoryRow, projectHistory } from "../src/history.ts"
 import { createHistoryMetadata } from "../src/history/metadata.ts"
 import { createHistoryFiles, prepareHistoryStore, verifyHistoryPath } from "../src/history/history-files.ts"
 import { HistoryNativeError, historyNative } from "../src/history/history-native.ts"
 import { appendHistory, initializeHistory } from "../src/history/history-store.ts"
 import type { VerifiedHistoryPath } from "../src/history/history-files.ts"
-
-const fixture = <A, E, R>(use: (root: string) => Effect.Effect<A, E, R>) => Effect.acquireUseRelease(
-  Effect.promise(async () => {
-    const root = await mkdtemp(join(tmpdir(), "jevvy-history-test-"))
-    await chmod(root, 0o700)
-
-    return root
-  }),
-  use,
-  (root) => Effect.promise(() => rm(root, { recursive: true })),
-)
+import { withHistoryFixture as fixture } from "./history-fixture.ts"
 
 const event = (index = 0, size = 0): HistoryEvent => {
   const projected = projectHistory({ command: `synthetic-${index}-${"x".repeat(size)}`, result: "explicit-ask", provider: "custom", tsMs: index, latencyMs: null }, randomUUID())
@@ -171,18 +158,18 @@ describe("history SQL boundary faults", () => {
 })
 
 describe.skipIf(process.platform === "win32")("private history SQL store", () => {
-  it.effect("writes canonical metadata and verifies existing bytes without rewriting them", () => fixture((root) => Effect.gen(function*() {
-    const config = join(root, "jevvy.jsonc")
+  it.effect("writes canonical metadata and verifies existing bytes without rewriting them", () => fixture(({ fs, paths, root }) => Effect.gen(function*() {
+    const config = paths.join(root, "jevvy.jsonc")
     yield* prepareHistoryStore(config)
     const expected = createHistoryMetadata()
 
     for (const [name, content] of Object.entries(expected)) {
-      const filename = join(root, "metrics", name)
-      const before = yield* Effect.promise(() => lstat(filename))
-      expect(yield* Effect.promise(() => readFile(filename, "utf8"))).toBe(content)
+      const filename = paths.join(root, "metrics", name)
+      const before = yield* fs.lstat(filename)
+      expect(yield* fs.readFileString(filename)).toBe(content)
       yield* prepareHistoryStore(config)
-      const after = yield* Effect.promise(() => lstat(filename))
-      expect({ ino: after.ino, size: after.size, mtimeMs: after.mtimeMs }).toEqual({ ino: before.ino, size: before.size, mtimeMs: before.mtimeMs })
+      const after = yield* fs.lstat(filename)
+      expect({ ino: after.ino, size: after.size, mtime: after.mtime }).toEqual({ ino: before.ino, size: before.size, mtime: before.mtime })
     }
   })))
 
@@ -192,8 +179,8 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
     { rows: 256, bytes: 65_536 },
     { rows: 257, bytes: 65_536 },
     { rows: 300, bytes: 60_000 },
-  ])("retains the original capacity-window survivor set at tied timestamps: %j", (population) => fixture((root) => Effect.gen(function*() {
-    const path = yield* prepareHistoryStore(join(root, "jevvy.jsonc"))
+  ])("retains the original capacity-window survivor set at tied timestamps: %j", (population) => fixture(({ paths, root }) => Effect.gen(function*() {
+    const path = yield* prepareHistoryStore(paths.join(root, "jevvy.jsonc"))
     yield* withStore(path, Effect.gen(function*() {
       yield* initializeHistory()
       const sql = yield* SqlClient.SqlClient
@@ -210,8 +197,8 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
     }))
   })))
 
-  it.effect.each(["pathname", "descriptor"] as const)("rejects a foreign %s owner without metadata writes", (boundary) => fixture((root) => Effect.gen(function*() {
-    const path = yield* prepareHistoryStore(join(root, "jevvy.jsonc"))
+  it.effect.each(["pathname", "descriptor"] as const)("rejects a foreign %s owner without metadata writes", (boundary) => fixture(({ paths, root }) => Effect.gen(function*() {
+    const path = yield* prepareHistoryStore(paths.join(root, "jevvy.jsonc"))
     let writes = 0
 
     const foreign = (info: Stats) => {
@@ -229,12 +216,12 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
       }))),
     })
 
-    expect(yield* files.prepareHistoryStore(join(root, "jevvy.jsonc")).pipe(Effect.flip)).toMatchObject({ kind: "unsafe-path" })
+    expect(yield* files.prepareHistoryStore(paths.join(root, "jevvy.jsonc")).pipe(Effect.flip)).toMatchObject({ kind: "unsafe-path" })
     expect(writes).toBe(0)
   })))
 
-  it.effect.each(["read", "close"] as const)("preserves typed %s failure and closes exactly once", (operation) => fixture((root) => Effect.gen(function*() {
-    const path = yield* prepareHistoryStore(join(root, "jevvy.jsonc"))
+  it.effect.each(["read", "close"] as const)("preserves typed %s failure and closes exactly once", (operation) => fixture(({ paths, root }) => Effect.gen(function*() {
+    const path = yield* prepareHistoryStore(paths.join(root, "jevvy.jsonc"))
     let closes = 0
     let writes = 0
 
@@ -250,13 +237,13 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
       }),
     }))) })
 
-    expect(yield* files.prepareHistoryStore(join(root, "jevvy.jsonc")).pipe(Effect.flip)).toMatchObject({ kind: "storage" })
+    expect(yield* files.prepareHistoryStore(paths.join(root, "jevvy.jsonc")).pipe(Effect.flip)).toMatchObject({ kind: "storage" })
     expect(closes).toBe(operation === "close" ? 1 : 2)
     expect(writes).toBe(0)
     yield* verifyHistoryPath(path)
   })))
 
-  it.effect.each(["file", "directory"] as const)("owns in-flight %s acquisition through interruption without later writes", (kind) => fixture((root) => Effect.gen(function*() {
+  it.effect.each(["file", "directory"] as const)("owns in-flight %s acquisition through interruption without later writes", (kind) => fixture(({ fs, paths, root }) => Effect.gen(function*() {
     const entered = yield* Deferred.make<void>()
     const finish = yield* Deferred.make<void>()
     let closes = 0
@@ -281,7 +268,7 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
       }))),
     })
 
-    const pending = yield* files.prepareHistoryStore(join(root, "jevvy.jsonc")).pipe(Effect.forkChild)
+    const pending = yield* files.prepareHistoryStore(paths.join(root, "jevvy.jsonc")).pipe(Effect.forkChild)
     yield* Deferred.await(entered)
     yield* Effect.sync(() => pending.interruptUnsafe())
     yield* Deferred.succeed(finish, undefined)
@@ -289,10 +276,10 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
     expect(Exit.isFailure(result) && Cause.hasInterrupts(result.cause)).toBe(true)
     expect(closes).toBe(kind === "file" ? 2 : 1)
     expect(writes).toBe(0)
-    expect(Exit.isFailure(yield* Effect.promise(() => readFile(join(root, "metrics", "AGENTS.md"), "utf8")).pipe(Effect.exit))).toBe(true)
+    expect(Exit.isFailure(yield* fs.readFileString(paths.join(root, "metrics", "AGENTS.md")).pipe(Effect.exit))).toBe(true)
   })))
 
-  it.effect.each(["read", "close"] as const)("reports typed directory %s faults before file creation", (operation) => fixture((root) => Effect.gen(function*() {
+  it.effect.each(["read", "close"] as const)("reports typed directory %s faults before file creation", (operation) => fixture(({ paths, root }) => Effect.gen(function*() {
     let closes = 0
     let opens = 0
 
@@ -309,13 +296,13 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
       }))),
     })
 
-    expect(yield* files.prepareHistoryStore(join(root, "jevvy.jsonc")).pipe(Effect.flip)).toMatchObject({ kind: "storage" })
+    expect(yield* files.prepareHistoryStore(paths.join(root, "jevvy.jsonc")).pipe(Effect.flip)).toMatchObject({ kind: "storage" })
     expect(closes).toBe(1)
     expect(opens).toBe(0)
   })))
 
-  it.effect("interrupts an acquired metadata read and never writes later metadata", () => fixture((root) => Effect.gen(function*() {
-    yield* prepareHistoryStore(join(root, "jevvy.jsonc"))
+  it.effect("interrupts an acquired metadata read and never writes later metadata", () => fixture(({ paths, root }) => Effect.gen(function*() {
+    yield* prepareHistoryStore(paths.join(root, "jevvy.jsonc"))
     const entered = yield* Deferred.make<void>()
     let closes = 0
     let writes = 0
@@ -327,7 +314,7 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
       close: file.close.pipe(Effect.tap(() => Effect.sync(() => { closes++ }))),
     }))) })
 
-    const pending = yield* files.prepareHistoryStore(join(root, "jevvy.jsonc")).pipe(Effect.forkChild)
+    const pending = yield* files.prepareHistoryStore(paths.join(root, "jevvy.jsonc")).pipe(Effect.forkChild)
     yield* Deferred.await(entered)
     yield* Fiber.interrupt(pending)
     const result = yield* Fiber.await(pending)
@@ -336,13 +323,13 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
     expect(writes).toBe(0)
   })))
 
-  it.effect.each(["missing", "linked", "unlinked"] as const)("classifies an initial zero-link journal snapshot as busy after one %s revalidation", (current) => fixture((root) => Effect.gen(function*() {
-    const path = yield* prepareHistoryStore(join(root, "jevvy.jsonc"))
+  it.effect.each(["missing", "linked", "unlinked"] as const)("classifies an initial zero-link journal snapshot as busy after one %s revalidation", (current) => fixture(({ fs, paths, root }) => Effect.gen(function*() {
+    const path = yield* prepareHistoryStore(paths.join(root, "jevvy.jsonc"))
     const journal = `${path.filename}-journal`
     const header = Buffer.alloc(512)
     header.writeUInt32BE(512, 20)
     header.writeUInt32BE(4096, 24)
-    yield* Effect.promise(() => writeFile(journal, header, { mode: 0o600 }))
+    yield* fs.writeFile(journal, header, { mode: 0o600 })
     let snapshots = 0
     let parents = 0
     let opens = 0
@@ -351,7 +338,7 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
 
     const files = createHistoryFiles({ ...historyNative,
       lstat: (name) => Effect.gen(function*() {
-        if (name === join(root, "metrics")) parents++
+        if (name === paths.join(root, "metrics")) parents++
 
         if (name === journal) {
           snapshots++
@@ -382,10 +369,10 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
 
   it.effect.each((["initial", "revalidation", "descriptor"] as const).flatMap((phase) =>
     (["owner", "mode", "hardlink", "symlink", "directory", "oversized"] as const).map((kind) => ({ phase, kind })),
-  ))("rejects unsafe $kind journal metadata at the $phase snapshot without reading it", ({ phase, kind }) => fixture((root) => Effect.gen(function*() {
-    const path = yield* prepareHistoryStore(join(root, "jevvy.jsonc"))
+  ))("rejects unsafe $kind journal metadata at the $phase snapshot without reading it", ({ phase, kind }) => fixture(({ fs, paths, root }) => Effect.gen(function*() {
+    const path = yield* prepareHistoryStore(paths.join(root, "jevvy.jsonc"))
     const journal = `${path.filename}-journal`
-    yield* Effect.promise(() => writeFile(journal, Buffer.alloc(512), { mode: 0o600 }))
+    yield* fs.writeFile(journal, Buffer.alloc(512), { mode: 0o600 })
     let snapshots = 0
     let opens = 0
     let reads = 0
@@ -429,11 +416,11 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
     expect(reads).toBe(0)
   })))
 
-  it.effect.each(["prepare", "preflight"] as const)("uses bounded journal snapshots during %s directory inspection", (operation) => fixture((root) => Effect.gen(function*() {
-    const config = join(root, "jevvy.jsonc")
+  it.effect.each(["prepare", "preflight"] as const)("uses bounded journal snapshots during %s directory inspection", (operation) => fixture(({ fs, paths, root }) => Effect.gen(function*() {
+    const config = paths.join(root, "jevvy.jsonc")
     const path = yield* prepareHistoryStore(config)
     const journal = `${path.filename}-journal`
-    yield* Effect.promise(() => writeFile(journal, Buffer.alloc(512), { mode: 0o600 }))
+    yield* fs.writeFile(journal, Buffer.alloc(512), { mode: 0o600 })
     let snapshots = 0
     let opens = 0
 
@@ -452,8 +439,8 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
     expect(opens).toBe(0)
   })))
 
-  it.effect("keeps zero-link main database snapshots unsafe", () => fixture((root) => Effect.gen(function*() {
-    const path = yield* prepareHistoryStore(join(root, "jevvy.jsonc"))
+  it.effect("keeps zero-link main database snapshots unsafe", () => fixture(({ paths, root }) => Effect.gen(function*() {
+    const path = yield* prepareHistoryStore(paths.join(root, "jevvy.jsonc"))
     let snapshots = 0
 
     const files = createHistoryFiles({ ...historyNative, lstat: (name) => historyNative.lstat(name).pipe(Effect.map((info) => {
@@ -466,10 +453,10 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
     expect(snapshots).toBe(1)
   })))
 
-  it.effect("rejects an unsafe parent before resampling an initial zero-link journal", () => fixture((root) => Effect.gen(function*() {
-    const path = yield* prepareHistoryStore(join(root, "jevvy.jsonc"))
+  it.effect("rejects an unsafe parent before resampling an initial zero-link journal", () => fixture(({ fs, paths, root }) => Effect.gen(function*() {
+    const path = yield* prepareHistoryStore(paths.join(root, "jevvy.jsonc"))
     const journal = `${path.filename}-journal`
-    yield* Effect.promise(() => writeFile(journal, Buffer.alloc(512), { mode: 0o600 }))
+    yield* fs.writeFile(journal, Buffer.alloc(512), { mode: 0o600 })
     let snapshots = 0
 
     const files = createHistoryFiles({ ...historyNative, lstat: (name) => historyNative.lstat(name).pipe(Effect.map((info) => {
@@ -479,7 +466,7 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
         return Object.assign(info, { nlink: 0 })
       }
 
-      return name === join(root, "metrics") ? Object.assign(info, { mode: info.mode | 0o044 }) : info
+      return name === paths.join(root, "metrics") ? Object.assign(info, { mode: info.mode | 0o044 }) : info
     })) })
 
     expect(yield* files.verifyHistoryPath(path).pipe(Effect.flip)).toMatchObject({ kind: "unsafe-path" })
@@ -488,13 +475,13 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
 
   it.effect.each((["unlinked", "replaced"] as const).flatMap((transition) =>
     [false, true].map((unlinkedRevalidation) => ({ transition, unlinkedRevalidation })),
-  ))("classifies a $transition journal descriptor as busy before later success, zero-link revalidation=$unlinkedRevalidation", ({ transition, unlinkedRevalidation }) => fixture((root) => Effect.gen(function*() {
-    const path = yield* prepareHistoryStore(join(root, "jevvy.jsonc"))
+  ))("classifies a $transition journal descriptor as busy before later success, zero-link revalidation=$unlinkedRevalidation", ({ transition, unlinkedRevalidation }) => fixture(({ fs, paths, root }) => Effect.gen(function*() {
+    const path = yield* prepareHistoryStore(paths.join(root, "jevvy.jsonc"))
     const journal = `${path.filename}-journal`
     const header = Buffer.alloc(512)
     header.writeUInt32BE(512, 20)
     header.writeUInt32BE(4096, 24)
-    yield* Effect.promise(() => writeFile(journal, header, { mode: 0o600 }))
+    yield* fs.writeFile(journal, header, { mode: 0o600 })
     let inspections = 0
     let snapshots = 0
     let reads = 0
@@ -526,14 +513,14 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
     expect({ snapshots, inspections, reads, closes }).toEqual({ snapshots: 3, inspections: 2, reads: 1, closes: 2 })
   })))
 
-  it.effect.each(["parent", "replacement"] as const)("rejects unsafe journal %s while revalidating a transient unlink", (target) => fixture((root) => Effect.gen(function*() {
-    const path = yield* prepareHistoryStore(join(root, "jevvy.jsonc"))
+  it.effect.each(["parent", "replacement"] as const)("rejects unsafe journal %s while revalidating a transient unlink", (target) => fixture(({ fs, paths, root }) => Effect.gen(function*() {
+    const path = yield* prepareHistoryStore(paths.join(root, "jevvy.jsonc"))
     const journal = `${path.filename}-journal`
-    yield* Effect.promise(() => writeFile(journal, Buffer.alloc(512), { mode: 0o600 }))
+    yield* fs.writeFile(journal, Buffer.alloc(512), { mode: 0o600 })
     let opened = false
 
     const files = createHistoryFiles({ ...historyNative,
-      lstat: (name) => historyNative.lstat(name).pipe(Effect.map((info) => opened && (target === "parent" ? name === join(root, "metrics") : name === journal)
+      lstat: (name) => historyNative.lstat(name).pipe(Effect.map((info) => opened && (target === "parent" ? name === paths.join(root, "metrics") : name === journal)
         ? Object.assign(info, { mode: info.mode | 0o044 })
         : info)),
       open: (name, create) => historyNative.open(name, create).pipe(Effect.map((file) => name !== journal ? file : {
@@ -550,13 +537,13 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
     expect(Exit.isFailure(result) && Cause.squash(result.cause)).toMatchObject({ kind: "unsafe-path" })
   })))
 
-  it.effect.each(["read", "close", "vanished"] as const)("distinguishes journal %s errors from an absent acquisition", (operation) => fixture((root) => Effect.gen(function*() {
-    const path = yield* prepareHistoryStore(join(root, "jevvy.jsonc"))
+  it.effect.each(["read", "close", "vanished"] as const)("distinguishes journal %s errors from an absent acquisition", (operation) => fixture(({ fs, paths, root }) => Effect.gen(function*() {
+    const path = yield* prepareHistoryStore(paths.join(root, "jevvy.jsonc"))
     const journal = `${path.filename}-journal`
     const header = Buffer.alloc(512)
     header.writeUInt32BE(512, 20)
     header.writeUInt32BE(4096, 24)
-    yield* Effect.promise(() => writeFile(journal, header, { mode: 0o600 }))
+    yield* fs.writeFile(journal, header, { mode: 0o600 })
     let closes = 0
 
     const files = createHistoryFiles({ ...historyNative, open: (name, create) => {
@@ -581,8 +568,8 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
     expect(closes).toBe(operation === "vanished" ? 0 : 1)
   })))
 
-  it.effect("roundtrips verbatim data, uses idempotent insertion and keeps old records without age expiry", () => fixture((root) => Effect.gen(function*() {
-    const path = yield* prepareHistoryStore(join(root, "jevvy.jsonc"))
+  it.effect("roundtrips verbatim data, uses idempotent insertion and keeps old records without age expiry", () => fixture(({ fs, paths, root }) => Effect.gen(function*() {
+    const path = yield* prepareHistoryStore(paths.join(root, "jevvy.jsonc"))
     const entry = event()
     yield* withStore(path, Effect.gen(function*() {
       yield* initializeHistory()
@@ -601,12 +588,12 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
       expect(yield* sql.unsafe("PRAGMA max_page_count")).toMatchObject([{ max_page_count: 8192 }])
       yield* verifyHistoryPath(path)
     }))
-    expect((yield* Effect.promise(() => lstat(path.filename))).mode & 0o777).toBe(0o600)
-    expect((yield* Effect.promise(() => lstat(join(root, "metrics")))).mode & 0o777).toBe(0o700)
+    expect((yield* fs.lstat(path.filename)).mode & 0o777).toBe(0o600)
+    expect((yield* fs.lstat(paths.join(root, "metrics"))).mode & 0o777).toBe(0o700)
   })))
 
-  it.effect("enforces deterministic oldest row eviction transactionally", () => fixture((root) => Effect.gen(function*() {
-    const path = yield* prepareHistoryStore(join(root, "jevvy.jsonc"))
+  it.effect("enforces deterministic oldest row eviction transactionally", () => fixture(({ paths, root }) => Effect.gen(function*() {
+    const path = yield* prepareHistoryStore(paths.join(root, "jevvy.jsonc"))
     yield* withStore(path, Effect.gen(function*() {
       yield* initializeHistory()
       const sql = yield* SqlClient.SqlClient
@@ -618,8 +605,8 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
     }))
   })))
 
-  it.effect("enforces the logical byte bound independently of row count", () => fixture((root) => Effect.gen(function*() {
-    const path = yield* prepareHistoryStore(join(root, "jevvy.jsonc"))
+  it.effect("enforces the logical byte bound independently of row count", () => fixture(({ paths, root }) => Effect.gen(function*() {
+    const path = yield* prepareHistoryStore(paths.join(root, "jevvy.jsonc"))
     yield* withStore(path, Effect.gen(function*() {
       yield* initializeHistory()
 
@@ -632,8 +619,8 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
     }))
   })))
 
-  it.effect("rejects unrelated schemas without deleting their data", () => fixture((root) => Effect.gen(function*() {
-    const path = yield* prepareHistoryStore(join(root, "jevvy.jsonc"))
+  it.effect("rejects unrelated schemas without deleting their data", () => fixture(({ paths, root }) => Effect.gen(function*() {
+    const path = yield* prepareHistoryStore(paths.join(root, "jevvy.jsonc"))
     yield* withStore(path, Effect.gen(function*() {
       const sql = yield* SqlClient.SqlClient
       yield* sql`CREATE TABLE unfamiliar (value TEXT)`
@@ -643,51 +630,51 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
     }))
   })))
 
-  it.effect.each(["symlink", "hardlink", "mode", "wal", "shm", "unknown"] as const)("rejects unsafe %s stores and preserves files", (kind) => fixture((root) => Effect.gen(function*() {
-    const path = yield* prepareHistoryStore(join(root, "jevvy.jsonc"))
-    yield* Effect.promise(async () => {
-      if (kind === "mode") await chmod(path.filename, 0o644)
+  it.effect.each(["symlink", "hardlink", "mode", "wal", "shm", "unknown"] as const)("rejects unsafe %s stores and preserves files", (kind) => fixture(({ fs, paths, root }) => Effect.gen(function*() {
+    const path = yield* prepareHistoryStore(paths.join(root, "jevvy.jsonc"))
+    yield* Effect.gen(function*() {
+      if (kind === "mode") yield* fs.chmod(path.filename, 0o644)
 
-      if (kind === "hardlink") await link(path.filename, join(root, "linked.sqlite"))
+      if (kind === "hardlink") yield* fs.link(path.filename, paths.join(root, "linked.sqlite"))
 
       if (kind === "symlink") {
-        await rm(path.filename)
-        await writeFile(join(root, "target.sqlite"), "synthetic-preserve", { mode: 0o600 })
-        await symlink(join(root, "target.sqlite"), path.filename)
+        yield* fs.remove(path.filename)
+        yield* fs.writeFileString(paths.join(root, "target.sqlite"), "synthetic-preserve", { mode: 0o600 })
+        yield* fs.symlink(paths.join(root, "target.sqlite"), path.filename)
       }
 
-      if (kind === "wal" || kind === "shm") await writeFile(`${path.filename}-${kind}`, "synthetic-preserve", { mode: 0o600 })
+      if (kind === "wal" || kind === "shm") yield* fs.writeFileString(`${path.filename}-${kind}`, "synthetic-preserve", { mode: 0o600 })
 
-      if (kind === "unknown") await writeFile(join(root, "metrics", "unfamiliar"), "synthetic-preserve", { mode: 0o600 })
+      if (kind === "unknown") yield* fs.writeFileString(paths.join(root, "metrics", "unfamiliar"), "synthetic-preserve", { mode: 0o600 })
     })
-    expect(yield* prepareHistoryStore(join(root, "jevvy.jsonc")).pipe(Effect.flip)).toBeInstanceOf(Error)
+    expect(yield* prepareHistoryStore(paths.join(root, "jevvy.jsonc")).pipe(Effect.flip)).toBeInstanceOf(Error)
 
-    if (kind === "unknown") expect(yield* Effect.promise(() => readFile(join(root, "metrics", "unfamiliar"), "utf8"))).toBe("synthetic-preserve")
+    if (kind === "unknown") expect(yield* fs.readFileString(paths.join(root, "metrics", "unfamiliar"))).toBe("synthetic-preserve")
   })))
 
-  it.effect("rejects symlink ancestors and nonprivate roots", () => fixture((root) => Effect.gen(function*() {
-    yield* Effect.promise(async () => {
-      await mkdir(join(root, "private"), { mode: 0o700 })
-      await symlink(join(root, "private"), join(root, "alias"))
+  it.effect("rejects symlink ancestors and nonprivate roots", () => fixture(({ fs, paths, root }) => Effect.gen(function*() {
+    yield* Effect.gen(function*() {
+      yield* fs.makeDirectory(paths.join(root, "private"), { mode: 0o700 })
+      yield* fs.symlink(paths.join(root, "private"), paths.join(root, "alias"))
     })
-    expect(yield* prepareHistoryStore(join(root, "alias", "jevvy.jsonc")).pipe(Effect.flip)).toMatchObject({ kind: "unsafe-path" })
-    yield* Effect.promise(() => chmod(join(root, "private"), 0o755))
-    expect(yield* prepareHistoryStore(join(root, "private", "jevvy.jsonc")).pipe(Effect.flip)).toMatchObject({ kind: "unsafe-path" })
+    expect(yield* prepareHistoryStore(paths.join(root, "alias", "jevvy.jsonc")).pipe(Effect.flip)).toMatchObject({ kind: "unsafe-path" })
+    yield* fs.chmod(paths.join(root, "private"), 0o755)
+    expect(yield* prepareHistoryStore(paths.join(root, "private", "jevvy.jsonc")).pipe(Effect.flip)).toMatchObject({ kind: "unsafe-path" })
   })))
 
-  it.effect.each(["symlink", "hardlink", "mode", "malformed"] as const)("preserves and rejects a %s rollback sidecar", (kind) => fixture((root) => Effect.gen(function*() {
-    const path = yield* prepareHistoryStore(join(root, "jevvy.jsonc"))
+  it.effect.each(["symlink", "hardlink", "mode", "malformed"] as const)("preserves and rejects a %s rollback sidecar", (kind) => fixture(({ fs, paths, root }) => Effect.gen(function*() {
+    const path = yield* prepareHistoryStore(paths.join(root, "jevvy.jsonc"))
     const journal = `${path.filename}-journal`
     const sentinel = "unfamiliar-journal-preserve".repeat(10)
-    yield* Effect.promise(async () => {
-      const target = join(root, "unfamiliar")
-      await writeFile(target, sentinel, { mode: 0o600 })
+    yield* Effect.gen(function*() {
+      const target = paths.join(root, "unfamiliar")
+      yield* fs.writeFileString(target, sentinel, { mode: 0o600 })
 
-      if (kind === "symlink") await symlink(target, journal)
-      else if (kind === "hardlink") await link(target, journal)
-      else await writeFile(journal, sentinel, { mode: kind === "mode" ? 0o644 : 0o600 })
+      if (kind === "symlink") yield* fs.symlink(target, journal)
+      else if (kind === "hardlink") yield* fs.link(target, journal)
+      else yield* fs.writeFileString(journal, sentinel, { mode: kind === "mode" ? 0o644 : 0o600 })
     })
-    expect(yield* prepareHistoryStore(join(root, "jevvy.jsonc")).pipe(Effect.flip)).toBeInstanceOf(Error)
-    expect(yield* Effect.promise(() => readFile(journal, "utf8"))).toBe(sentinel)
+    expect(yield* prepareHistoryStore(paths.join(root, "jevvy.jsonc")).pipe(Effect.flip)).toBeInstanceOf(Error)
+    expect(yield* fs.readFileString(journal)).toBe(sentinel)
   })))
 })

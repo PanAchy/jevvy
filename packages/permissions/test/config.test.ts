@@ -1,6 +1,3 @@
-import { chmod, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { describe, expect, it } from "@effect/vitest"
 import * as ConfigProvider from "effect/ConfigProvider"
 import * as Effect from "effect/Effect"
@@ -50,20 +47,18 @@ const withConfigFile = <A, E, R>(
   raw: string,
   use: (path: string) => Effect.Effect<A, E, R>,
   mode?: number,
-): Effect.Effect<A, E, R> => Effect.acquireUseRelease(
-  Effect.promise(async () => {
-    const directory = await mkdtemp(join(tmpdir(), "jevvy-config-"))
-    const path = join(directory, "jevvy.jsonc")
+) => Effect.gen(function*() {
+  const fs = yield* FileSystem.FileSystem
+  const { join } = yield* Path.Path
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "jevvy-config-" })
+  const path = join(directory, "jevvy.jsonc")
 
-    await writeFile(path, raw)
+  yield* fs.writeFileString(path, raw)
 
-    if (mode !== undefined) await chmod(path, mode)
+  if (mode !== undefined) yield* fs.chmod(path, mode)
 
-    return { directory, path }
-  }),
-  ({ path }) => use(path),
-  ({ directory }) => Effect.promise(() => rm(directory, { recursive: true })),
-)
+  return yield* use(path)
+}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
 
 describe("Jevvy configuration", () => {
   it.effect.each([undefined, "clef", "clef-flash"] as const)("loads Cloudflare model %s with file credentials before environment credentials", (model) => Effect.gen(function*() {
@@ -339,7 +334,10 @@ describe("Jevvy configuration", () => {
     (path) => Effect.gen(function*() {
       expect((yield* load(path)).kind).toBe("shipped-policy")
 
-      if (process.platform !== "win32") expect((yield* Effect.promise(() => stat(path))).mode & 0o777).toBe(0o644)
+      if (process.platform !== "win32") {
+        const fs = yield* FileSystem.FileSystem
+        expect((yield* fs.stat(path)).mode & 0o777).toBe(0o644)
+      }
     }), 0o644,
   ))
 
@@ -481,14 +479,12 @@ describe("Jevvy configuration", () => {
     expect(yield* withConfigFile(raw, load)).toMatchObject({ kind: "invalid" })
   }))
 
-  it.effect("stays unconfigured when the global file is absent", () =>
-    Effect.acquireUseRelease(
-      Effect.promise(() => mkdtemp(join(tmpdir(), "jevvy-config-"))),
-      (directory) => Effect.gen(function*() {
-        expect(yield* load(join(directory, "missing.json"))).toEqual({ kind: "unconfigured" })
-      }),
-      (directory) => Effect.promise(() => rm(directory, { recursive: true })),
-    ))
+  it.effect("stays unconfigured when the global file is absent", () => Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const { join } = yield* Path.Path
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "jevvy-config-" })
+    expect(yield* load(join(directory, "missing.json"))).toEqual({ kind: "unconfigured" })
+  }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect("loads the explicitly selected provider and prefers its global key", () => Effect.gen(function*() {
     const environment = ConfigProvider.fromUnknown({ TYPESAFE_API_KEY: "environment-key" })
@@ -707,7 +703,8 @@ describe("Jevvy configuration", () => {
 
     return withConfigFile(raw, (path) => Effect.gen(function*() {
       const config = yield* load(path)
-      const info = yield* Effect.promise(() => stat(path))
+      const fs = yield* FileSystem.FileSystem
+      const info = yield* fs.stat(path)
 
       expect(config.kind).toBe("shipped-policy")
       expect(info.mode & 0o777).toBe(0o600)
@@ -725,7 +722,8 @@ describe("Jevvy configuration", () => {
 
     return withConfigFile(raw, (path) => Effect.gen(function*() {
       const config = yield* load(path)
-      const info = yield* Effect.promise(() => stat(path))
+      const fs = yield* FileSystem.FileSystem
+      const info = yield* fs.stat(path)
 
       expect(config.kind).toBe("shipped-policy")
       expect(info.mode & 0o777).toBe(0o600)

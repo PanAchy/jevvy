@@ -1,12 +1,24 @@
-import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
 import { runInNewContext } from "node:vm"
 import * as Effect from "effect"
+import * as EffectCore from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
+import * as Layer from "effect/Layer"
+import * as Path from "effect/Path"
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
+import * as NodePath from "@effect/platform-node/NodePath"
 import * as Solid from "solid-js"
 import * as gui from "@opencode/plugin/gui"
 import * as rpc from "@opencode/plugin/rpc"
 
-const root = resolve(process.argv[2] ?? "packages/permissions")
+const bundle = await EffectCore.runPromise(
+  EffectCore.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const paths = yield* Path.Path
+    const root = paths.resolve(process.argv[2] ?? "packages/permissions")
+
+    return yield* fs.readFileString(paths.resolve(root, "dist", "gui-experimental.cjs"))
+  }).pipe(EffectCore.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer))),
+)
 
 const ensure = (condition, message) => {
   if (!condition) throw new Error(message)
@@ -29,7 +41,7 @@ const modules = new Map([
 
 const exports = {}
 
-runInNewContext(readFileSync(resolve(root, "dist/gui-experimental.cjs"), "utf8"), {
+runInNewContext(bundle, {
   exports,
   document: { createElement: (name) => {
     ensure(name === "button", "GUI must render a native header button")

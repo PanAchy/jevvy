@@ -1,13 +1,12 @@
 import { afterEach, describe, expect, it } from "@effect/vitest"
 import { vi } from "vitest"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
+import * as NodeServices from "@effect/platform-node/NodeServices"
 import * as Deferred from "effect/Deferred"
 import * as ConfigProvider from "effect/ConfigProvider"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
+import * as FileSystem from "effect/FileSystem"
+import * as Path from "effect/Path"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as TestClock from "effect/testing/TestClock"
 import { loadJevvyConfig } from "../packages/permissions/src/config.ts"
@@ -68,9 +67,11 @@ describe.each([
   it.effect.each([
     { kind: "shipped-policy", timeoutMs: undefined }, { kind: "shipped-policy", timeoutMs: 12_000 },
     { kind: "custom-policy", timeoutMs: undefined }, { kind: "custom-policy", timeoutMs: 12_000 },
-  ])("uses $kind timeoutMs $timeoutMs for a slow provider", ({ kind, timeoutMs }) => Effect.acquireUseRelease(
-    Effect.promise(() => mkdtemp(join(tmpdir(), "jevvy-timeout-"))),
-    (directory) => Effect.gen(function*() {
+  ])("uses $kind timeoutMs $timeoutMs for a slow provider", ({ kind, timeoutMs }) =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const { join } = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "jevvy-timeout-" })
       vi.spyOn(console, "info").mockImplementation(() => {})
       vi.spyOn(console, "warn").mockImplementation(() => {})
 
@@ -79,14 +80,14 @@ describe.each([
 
       if (kind === "custom-policy") permissions.questions = questions
 
-      yield* Effect.promise(() => writeFile(path, JSON.stringify({
+      yield* fs.writeFileString(path, JSON.stringify({
         provider, providers: provider === "custom"
           ? { custom: { endpoint: "http://unused.invalid/v1/decisions", model: "fake" } }
           : { zen: { model: "jev-1.13-free", apiKey: "test-key" } }, permissions,
-      })))
+      }))
       vi.stubEnv("JEVVY_CONFIG", path)
 
-      expect(yield* loadJevvyConfig(path, ConfigProvider.fromUnknown({})).pipe(Effect.provide(NodeFileSystem.layer))).toMatchObject({ kind })
+      expect(yield* loadJevvyConfig(path, ConfigProvider.fromUnknown({}))).toMatchObject({ kind })
 
       const entered = yield* Deferred.make()
       let finish
@@ -105,7 +106,6 @@ describe.each([
       })
 
       const running = yield* (harness === "opencode" ? openCodeReview() : claudeReview()).pipe(
-        Effect.provide(NodeFileSystem.layer),
         Effect.provideService(FetchHttpClient.Fetch, fetch),
         Effect.forkChild,
       )
@@ -121,7 +121,5 @@ describe.each([
 
       if (kind === "custom-policy") expect(Object.keys(request.questions)).toEqual(["harmful"])
       else expect(Object.keys(request.questions)).toEqual(["harmful", "sensitive", "untrusted", "obscured"])
-    }),
-    (directory) => Effect.promise(() => rm(directory, { recursive: true })),
-  ))
+    }).pipe(Effect.provide(NodeServices.layer)))
 })
