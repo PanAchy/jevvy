@@ -1,6 +1,4 @@
 import { describe, expect, it, vi } from "@effect/vitest"
-import { chmod, link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises"
-import { join } from "node:path"
 import * as Cause from "effect/Cause"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
@@ -12,6 +10,7 @@ import { checkClaudeHistorySetup } from "../src/claude/history-setup.ts"
 import { createHistoryFiles } from "../src/history/history-files.ts"
 import { HistoryNativeError, historyNative } from "../src/history/history-native.ts"
 import { HistoryStorageError } from "../src/history.ts"
+import { makeHistoryFixture } from "./history-fixture.ts"
 
 const sessionStart = JSON.stringify({ session_id: "fixture", transcript_path: "/unused", cwd: "/workspace", hook_event_name: "SessionStart", source: "startup" })
 
@@ -23,12 +22,6 @@ const readonlyFiles = () => ({ ...historyNative,
   mkdir: vi.fn(() => Effect.die("Preflight must not create directories")),
   open: vi.fn(() => Effect.die("Preflight must not open files")),
 })
-
-const fixture = <A, E, R>(use: (root: string) => Effect.Effect<A, E, R>) => Effect.acquireUseRelease(
-  Effect.promise(async () => mkdtemp(join(await realpath("/tmp"), "jevvy-history-preflight-"))),
-  use,
-  (root) => Effect.promise(() => rm(root, { recursive: true })),
-)
 
 describe("Claude history SessionStart diagnostics", () => {
   it.effect.each(["unsupported-platform", "unsafe-path", "unsupported-schema"] as const)("reports safe actionable %s without allocating history", (kind) => Effect.gen(function*() {
@@ -94,69 +87,73 @@ describe("Claude history SessionStart diagnostics", () => {
 })
 
 describe.skipIf(process.platform === "win32")("read-only history path preflight", () => {
-  it.effect.each(["missing", "empty", "initializing"] as const)("accepts %s metrics without opening files or changing the filesystem", (state) => fixture((root) => Effect.gen(function*() {
+  it.effect.each(["missing", "empty", "initializing"] as const)("accepts %s metrics without opening files or changing the filesystem", (state) => Effect.gen(function*() {
+    const { fs, paths: { join }, root } = yield* makeHistoryFixture
     const metrics = join(root, "metrics")
 
-    if (state !== "missing") yield* Effect.promise(() => mkdir(metrics, { mode: 0o700 }))
+    if (state !== "missing") yield* fs.makeDirectory(metrics, { mode: 0o700 })
 
     if (state === "initializing") {
-      yield* Effect.promise(() => writeFile(join(metrics, "history.sqlite-journal"), "partial", { mode: 0o600 }))
-      yield* Effect.promise(() => writeFile(join(metrics, "AGENTS.md"), "partial", { mode: 0o600 }))
+      yield* fs.writeFileString(join(metrics, "history.sqlite-journal"), "partial", { mode: 0o600 })
+      yield* fs.writeFileString(join(metrics, "AGENTS.md"), "partial", { mode: 0o600 })
     }
 
-    const before = yield* Effect.promise(() => readdir(root))
+    const before = yield* fs.readDirectory(root)
     const files = readonlyFiles()
     const preflight = createHistoryFiles(files).preflightHistoryStore
     expect(yield* checkClaudeHistorySetup({ configPath: join(root, "jevvy.jsonc") }, preflight)).toBeUndefined()
-    expect(yield* Effect.promise(() => readdir(root))).toEqual(before)
+    expect(yield* fs.readDirectory(root)).toEqual(before)
     expect(files.open).not.toHaveBeenCalled()
     expect(files.mkdir).not.toHaveBeenCalled()
 
-    if (state === "empty") expect(yield* Effect.promise(() => readdir(metrics))).toEqual([])
+    if (state === "empty") expect(yield* fs.readDirectory(metrics)).toEqual([])
 
-    if (state === "initializing") expect(yield* Effect.promise(() => readFile(join(metrics, "AGENTS.md"), "utf8"))).toBe("partial")
-  })))
+    if (state === "initializing") expect(yield* fs.readFileString(join(metrics, "AGENTS.md"))).toBe("partial")
+  }))
 
-  it.effect.each(["global-root", "metrics-directory", "database", "metadata", "symlink", "hardlink"] as const)("diagnoses an unsafe %s using the writer privacy criteria", (kind) => fixture((root) => Effect.gen(function*() {
+  it.effect.each(["global-root", "metrics-directory", "database", "metadata", "symlink", "hardlink"] as const)("diagnoses an unsafe %s using the writer privacy criteria", (kind) => Effect.gen(function*() {
+    const { fs, paths: { join }, root } = yield* makeHistoryFixture
     const metrics = join(root, "metrics")
-    yield* Effect.promise(() => mkdir(metrics, { mode: 0o700 }))
+    yield* fs.makeDirectory(metrics, { mode: 0o700 })
     const database = join(metrics, "history.sqlite")
     const metadata = join(metrics, "AGENTS.md")
-    yield* Effect.promise(() => writeFile(database, "", { mode: 0o600 }))
-    yield* Effect.promise(() => writeFile(metadata, "partial", { mode: 0o600 }))
+    yield* fs.writeFileString(database, "", { mode: 0o600 })
+    yield* fs.writeFileString(metadata, "partial", { mode: 0o600 })
 
-    if (kind === "global-root") yield* Effect.promise(() => chmod(root, 0o755))
+    if (kind === "global-root") yield* fs.chmod(root, 0o755)
 
-    if (kind === "metrics-directory") yield* Effect.promise(() => chmod(metrics, 0o755))
+    if (kind === "metrics-directory") yield* fs.chmod(metrics, 0o755)
 
-    if (kind === "database") yield* Effect.promise(() => chmod(database, 0o644))
+    if (kind === "database") yield* fs.chmod(database, 0o644)
 
-    if (kind === "metadata") yield* Effect.promise(() => chmod(metadata, 0o644))
+    if (kind === "metadata") yield* fs.chmod(metadata, 0o644)
 
     if (kind === "symlink") {
-      yield* Effect.promise(() => rm(database))
-      yield* Effect.promise(() => symlink(metadata, database))
+      yield* fs.remove(database)
+      yield* fs.symlink(metadata, database)
     }
 
-    if (kind === "hardlink") yield* Effect.promise(() => link(metadata, join(root, "second-link")))
+    if (kind === "hardlink") yield* fs.link(metadata, join(root, "second-link"))
 
-    const before = yield* Effect.promise(() => lstat(metadata))
+    const before = yield* historyNative.lstat(metadata)
     const files = readonlyFiles()
     expect(yield* checkClaudeHistorySetup({ configPath: join(root, "jevvy.jsonc") }, createHistoryFiles(files).preflightHistoryStore)).toContain("not private")
-    const after = yield* Effect.promise(() => lstat(metadata))
+    const after = yield* historyNative.lstat(metadata)
     expect([after.ino, after.mode, after.size, after.mtimeMs]).toEqual([before.ino, before.mode, before.size, before.mtimeMs])
     expect(files.open).not.toHaveBeenCalled()
     expect(files.mkdir).not.toHaveBeenCalled()
-  })))
+  }))
 
-  it.effect("ignores a directory disappearing during enumeration", () => fixture((root) => Effect.gen(function*() {
-    yield* Effect.promise(() => mkdir(join(root, "metrics"), { mode: 0o700 }))
+  it.effect("ignores a directory disappearing during enumeration", () => Effect.gen(function*() {
+    const { fs, paths: { join }, root } = yield* makeHistoryFixture
+    yield* fs.makeDirectory(join(root, "metrics"), { mode: 0o700 })
     const files = { ...readonlyFiles(), opendir: () => new HistoryNativeError({ kind: "missing" }) }
     expect(yield* checkClaudeHistorySetup({ configPath: join(root, "jevvy.jsonc") }, createHistoryFiles(files).preflightHistoryStore)).toBeUndefined()
-  })))
+  }))
 
-  it.effect("bounds directory enumeration and closes the native directory port", () => fixture((root) => Effect.gen(function*() {
-    yield* Effect.promise(() => mkdir(join(root, "metrics"), { mode: 0o700 }))
+  it.effect("bounds directory enumeration and closes the native directory port", () => Effect.gen(function*() {
+    const { fs, paths: { join }, root } = yield* makeHistoryFixture
+    yield* fs.makeDirectory(join(root, "metrics"), { mode: 0o700 })
     let reads = 0
     let closed = false
 
@@ -172,5 +169,5 @@ describe.skipIf(process.platform === "win32")("read-only history path preflight"
     expect(yield* checkClaudeHistorySetup({ configPath: join(root, "jevvy.jsonc") }, createHistoryFiles(files).preflightHistoryStore)).toContain("unsupported entries")
     expect(reads).toBe(6)
     expect(closed).toBe(true)
-  })))
+  }))
 })

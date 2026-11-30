@@ -1,9 +1,12 @@
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
+import * as Effect from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
 import { captureHistoryFailure, prepareHistoryTrace } from "./history-smoke-evidence.mjs"
 import { checkHistoryCoverage, inspectHistory, loadHistoryCodec, readHistoryTrace, requirePositiveHookHistory } from "./history-smoke-contract.mjs"
 
@@ -19,7 +22,11 @@ const lab = join(root, ".agents", "lab")
 
 mkdirSync(lab, { recursive: true })
 
-const temporary = mkdtempSync(join(realpathSync("/tmp"), "jevvy-claude-permissions-"))
+const temporary = await Effect.runPromise(
+  FileSystem.FileSystem.use((fs) => fs.makeTempDirectory({ prefix: "jevvy-claude-permissions-" }).pipe(
+    Effect.flatMap(fs.realPath),
+  )).pipe(Effect.provide(NodeFileSystem.layer)),
+)
 
 const version = spawnSync(claude, ["--version"], {
   encoding: "utf8", timeout: 10000,

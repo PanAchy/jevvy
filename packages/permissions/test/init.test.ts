@@ -1,11 +1,10 @@
-import { mkdtemp, rm, stat } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { stripVTControlCharacters } from "node:util"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { describe, expect, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
+import * as Path from "effect/Path"
 import * as Redacted from "effect/Redacted"
 import * as Sink from "effect/Sink"
 import * as Stream from "effect/Stream"
@@ -482,19 +481,14 @@ describe("Jevvy initializer", () => {
     )
   })
 
-  it.effect("writes credential-bearing configuration with mode 0600", () =>
-    Effect.acquireUseRelease(
-      Effect.promise(() => mkdtemp(join(tmpdir(), "jevvy-init-"))),
-      (directory) => Effect.gen(function*() {
-        const path = join(directory, "jevvy.jsonc")
-        const platform = yield* InitPlatform
+  it.effect("writes credential-bearing configuration with mode 0600", () => Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const { join } = yield* Path.Path
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "jevvy-init-" })
+    const path = join(directory, "jevvy.jsonc")
+    const platform = yield* InitPlatform
 
-        yield* platform.updateConfig(path, () => Effect.succeed("{\"apiKey\":\"secret\"}\n"))
-        expect((yield* Effect.promise(() => stat(path))).mode & 0o777).toBe(0o600)
-      }).pipe(
-        Effect.provide(InitPlatform.layer),
-        Effect.provide(NodeServices.layer),
-      ),
-      (directory) => Effect.promise(() => rm(directory, { recursive: true })),
-    ))
+    yield* platform.updateConfig(path, () => Effect.succeed("{\"apiKey\":\"secret\"}\n"))
+    expect((yield* fs.stat(path)).mode & 0o777).toBe(0o600)
+  }).pipe(Effect.provide(InitPlatform.layer), Effect.provide(NodeServices.layer)))
 })

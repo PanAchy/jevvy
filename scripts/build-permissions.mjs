@@ -1,11 +1,19 @@
 import { build } from "esbuild"
-import { writeFile } from "node:fs/promises"
-import { fileURLToPath } from "node:url"
+import * as Effect from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
+import * as Layer from "effect/Layer"
+import * as Path from "effect/Path"
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
+import * as NodePath from "@effect/platform-node/NodePath"
 
 const root = new URL("../packages/permissions/", import.meta.url)
 
+const absWorkingDir = await Effect.runPromise(
+  Path.Path.use((paths) => paths.fromFileUrl(root)).pipe(Effect.provide(NodePath.layer)),
+)
+
 const common = {
-  absWorkingDir: fileURLToPath(root),
+  absWorkingDir,
   bundle: true,
   platform: "node",
   format: "esm",
@@ -22,7 +30,14 @@ await build({
 
 const { createHistoryMetadata } = await import(new URL("dist/history/metadata.js", root))
 
-await writeFile(new URL("dist/history/metadata-values.js", root), `export const historyMetadata = Object.freeze(${JSON.stringify(createHistoryMetadata())});\n`)
+await Effect.runPromise(
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const paths = yield* Path.Path
+    const output = yield* paths.fromFileUrl(new URL("dist/history/metadata-values.js", root))
+    yield* fs.writeFileString(output, `export const historyMetadata = Object.freeze(${JSON.stringify(createHistoryMetadata())});\n`)
+  }).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer))),
+)
 
 await build({
   ...common,
@@ -37,7 +52,7 @@ await build({
 })
 
 await build({
-  absWorkingDir: fileURLToPath(root),
+  absWorkingDir,
   entryPoints: ["src/claude/controls.js"],
   bundle: true,
   platform: "browser",

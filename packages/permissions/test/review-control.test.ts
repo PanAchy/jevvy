@@ -1,26 +1,36 @@
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { describe, expect, it, vi } from "@effect/vitest"
-import { Clock, Deferred, Effect, Fiber, Layer } from "effect"
-import { TestClock } from "effect/testing"
-import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
-import * as NodePath from "@effect/platform-node/NodePath"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import * as Clock from "effect/Clock"
+import * as Deferred from "effect/Deferred"
+import * as Effect from "effect/Effect"
+import * as Fiber from "effect/Fiber"
+import * as FileSystem from "effect/FileSystem"
+import * as Path from "effect/Path"
+import * as TestClock from "effect/testing/TestClock"
 import { parse } from "jsonc-parser"
 import { createReviewControl, withReviewEnabled } from "../src/review-control.ts"
-import { createConfigFile } from "../src/config-file.ts"
+import { ConfigFileError, createConfigFile } from "../src/config-file.ts"
 
-const withConfig = <A, E, R>(use: (path: string) => Effect.Effect<A, E, R>) => Effect.acquireUseRelease(
-  Effect.promise(async () => {
-    const directory = await mkdtemp(join(tmpdir(), "jevvy-controls-"))
-    const path = join(directory, "jevvy.jsonc")
-    await writeFile(path, '{\n  // Keep credentials and comments\n  "provider": "typesafe",\n  "providers": {"typesafe": {"apiKey": "test-key"}},\n  "permissions": {"questions": {"original": true}}\n}\n')
+const initialConfig = '{\n  // Keep credentials and comments\n  "provider": "typesafe",\n  "providers": {"typesafe": {"apiKey": "test-key"}},\n  "permissions": {"questions": {"original": true}}\n}\n'
 
-    return { directory, path }
-  }),
-  ({ path }) => use(path),
-  ({ directory }) => Effect.promise(() => rm(directory, { recursive: true, force: true })),
-).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)))
+const withConfig = <A, E, R>(use: (path: string) => Effect.Effect<A, E, R>) => Effect.gen(function*() {
+  const fs = yield* FileSystem.FileSystem
+  const paths = yield* Path.Path
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "jevvy-controls-" })
+  const path = paths.join(directory, "jevvy.jsonc")
+
+  yield* fs.writeFileString(path, initialConfig)
+
+  return yield* use(path)
+}).pipe(Effect.provide(NodeServices.layer))
+
+const writeTemporary = (path: string, content: string) => Effect.gen(function*() {
+  const fs = yield* FileSystem.FileSystem
+
+  yield* fs.writeFileString(path, content, { mode: 0o600, flag: "w" }).pipe(
+    Effect.mapError(() => new ConfigFileError({ operation: "write" })),
+  )
+}).pipe(Effect.provide(NodeServices.layer))
 
 describe("harness review controls", () => {
   it.effect("defaults existing configurations to enabled independently", () => withConfig((path) => Effect.gen(function*() {
@@ -30,6 +40,7 @@ describe("harness review controls", () => {
   })))
 
   it.effect("persists independent toggles without replacing policy or credentials", () => withConfig((path) => Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
     const control = yield* createReviewControl(path)
     const paused = yield* control.change("claude")
     expect(paused.enabled).toBe(false)
@@ -40,7 +51,7 @@ describe("harness review controls", () => {
     expect(resumed.enabled).toBe(true)
     expect(resumed).toEqual({ enabled: true })
     expect((yield* control.read("opencode")).enabled).toBe(false)
-    const raw = yield* Effect.promise(() => readFile(path, "utf8"))
+    const raw = yield* fs.readFileString(path)
     expect(raw).toContain("// Keep credentials and comments")
     expect(raw).not.toContain("revision")
     expect(parse(raw)).toMatchObject({
@@ -48,7 +59,7 @@ describe("harness review controls", () => {
       providers: { typesafe: { apiKey: "test-key" } },
       permissions: { questions: { original: true } },
     })
-    expect((yield* Effect.promise(() => stat(path))).mode & 0o777).toBe(0o600)
+    expect((yield* fs.stat(path)).mode & 0o777).toBe(0o600)
   })))
 
   it.effect("bypasses all review work while paused and restores it after resume", () => withConfig((path) => Effect.gen(function*() {
@@ -63,16 +74,17 @@ describe("harness review controls", () => {
   })))
 
   it.effect("preserves ask nominations while changing either harness toggle", () => withConfig((path) => Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
     const reviewAskPatterns = { opencode: ["*", "npm run *"], claude: ["Bash(git *)"] }
 
-    yield* Effect.promise(() => writeFile(path, JSON.stringify({ provider: "typesafe", permissions: { reviewAskPatterns } })))
+    yield* fs.writeFileString(path, JSON.stringify({ provider: "typesafe", permissions: { reviewAskPatterns } }))
 
     const control = yield* createReviewControl(path)
 
     yield* control.change("opencode", false)
     yield* control.change("claude", false)
 
-    const raw = yield* Effect.promise(() => readFile(path, "utf8"))
+    const raw = yield* fs.readFileString(path)
 
     expect(parse(raw).permissions).toEqual({ reviewAskPatterns, opencode: { enabled: false }, claude: { enabled: false } })
   })))
@@ -117,18 +129,20 @@ describe("harness review controls", () => {
   })))
 
   it.effect("abstains without reviewing when state cannot be read", () => withConfig((path) => Effect.gen(function*() {
-    yield* Effect.promise(() => writeFile(path, '{"permissions":{"claude":{"enabled":"invalid"}}}'))
+    const fs = yield* FileSystem.FileSystem
+    yield* fs.writeFileString(path, '{"permissions":{"claude":{"enabled":"invalid"}}}')
     const call = vi.fn(() => "allow")
     expect(yield* withReviewEnabled(yield* createReviewControl(path), "claude", Effect.sync(call))).toBeUndefined()
     expect(call).not.toHaveBeenCalled()
   })))
 
   it.effect.each(["opencode", "claude"] as const)("rejects malformed %s control fields without defaulting to ON", (harness) => withConfig((path) => Effect.gen(function*() {
-    yield* Effect.promise(() => writeFile(path, JSON.stringify({
+    const fs = yield* FileSystem.FileSystem
+    yield* fs.writeFileString(path, JSON.stringify({
       provider: "custom",
       unrelated: { enabled: true },
       permissions: { questions: { original: true }, [harness]: { enable: false } },
-    })))
+    }))
     const control = yield* createReviewControl(path)
     const call = vi.fn(() => "allow")
     expect(yield* control.read(harness).pipe(Effect.flip)).toMatchObject({ operation: "parse" })
@@ -137,11 +151,13 @@ describe("harness review controls", () => {
   })))
 
   it.effect("does not commit or delete a replacement lease when takeover occurs during temporary writing", () => withConfig((path) => Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const paths = yield* Path.Path
     const entered = yield* Deferred.make<void>()
     const finish = yield* Deferred.make<void>()
 
     const file = yield* createConfigFile(path, (temporary, content) => Effect.gen(function*() {
-      yield* Effect.promise(() => writeFile(temporary, content, { mode: 0o600, flag: "w" }))
+      yield* writeTemporary(temporary, content)
       yield* Deferred.succeed(entered, undefined)
       yield* Deferred.await(finish)
     }))
@@ -151,26 +167,27 @@ describe("harness review controls", () => {
     yield* Deferred.await(entered)
     const lock = `${path}.review-lock`
     const displaced = `${path}.displaced-lock`
-    yield* Effect.promise(async () => {
-      await rename(lock, displaced)
-      await mkdir(lock)
-      await writeFile(path, '{"providers":{"typesafe":{"apiKey":"replacement-key"}},"permissions":{"claude":{"enabled":false}}}', { mode: 0o600 })
-    })
+    yield* fs.rename(lock, displaced)
+    yield* fs.makeDirectory(lock)
+    yield* fs.writeFileString(path, '{"providers":{"typesafe":{"apiKey":"replacement-key"}},"permissions":{"claude":{"enabled":false}}}', { mode: 0o600 })
     yield* Deferred.succeed(finish, undefined)
     expect((yield* Fiber.join(old))._tag).toBe("Failure")
     expect((yield* (yield* createReviewControl(path)).read("claude")).enabled).toBe(false)
-    expect(yield* Effect.promise(() => readFile(path, "utf8"))).toContain("replacement-key")
-    expect((yield* Effect.promise(() => stat(lock))).isDirectory()).toBe(true)
-    expect((yield* Effect.promise(() => readdir(join(path, "..")))).some((name) => name.endsWith(".tmp"))).toBe(false)
+    expect(yield* fs.readFileString(path)).toContain("replacement-key")
+    expect((yield* fs.stat(lock)).type).toBe("Directory")
+    expect((yield* fs.readDirectory(paths.join(path, ".."))).some((name) => name.endsWith(".tmp"))).toBe(false)
   })))
 
   it.effect("refuses an expired lease before rename even without a compromise callback", () => withConfig((path) => Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
     yield* TestClock.setTime(100_000)
 
     const file = yield* createConfigFile(path, (temporary, content) => Effect.gen(function*() {
-      yield* Effect.promise(() => writeFile(temporary, content, { mode: 0o600, flag: "w" }))
+      yield* writeTemporary(temporary, content)
       const expired = (yield* Clock.currentTimeMillis) / 1000 - 30
-      yield* Effect.promise(() => utimes(`${path}.review-lock`, expired, expired))
+      yield* fs.utimes(`${path}.review-lock`, expired, expired).pipe(
+        Effect.mapError(() => new ConfigFileError({ operation: "write" })),
+      )
     }))
 
     const control = yield* createReviewControl(path, file)
@@ -179,7 +196,8 @@ describe("harness review controls", () => {
   })))
 
   it.effect("refuses a busy mutation without changing the configuration", () => withConfig((path) => Effect.gen(function*() {
-    yield* Effect.promise(() => mkdir(`${path}.review-lock`))
+    const fs = yield* FileSystem.FileSystem
+    yield* fs.makeDirectory(`${path}.review-lock`)
     const control = yield* createReviewControl(path)
     const error = yield* control.change("claude").pipe(Effect.flip)
     expect(error.operation).toBe("busy")
@@ -198,21 +216,24 @@ describe("harness review controls", () => {
   })))
 
   it.effect("recovers an expired writer lease without manual lock removal", () => withConfig((path) => Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
     const lock = `${path}.review-lock`
-    yield* Effect.promise(() => mkdir(lock))
+    yield* fs.makeDirectory(lock)
     const expired = new Date(Date.now() - 30_000)
-    yield* Effect.promise(() => utimes(lock, expired, expired))
+    yield* fs.utimes(lock, expired, expired)
     expect(yield* (yield* createReviewControl(path)).change("claude", false)).toEqual({ enabled: false })
   })))
 
   it.effect("keeps the lock and temporary cleanup until an interrupted commit finishes", () => withConfig((path) => Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const paths = yield* Path.Path
     const entered = yield* Deferred.make<void>()
     const finish = yield* Deferred.make<void>()
 
     const file = yield* createConfigFile(path, (target, content) => Effect.gen(function*() {
       yield* Deferred.succeed(entered, undefined)
       yield* Deferred.await(finish)
-      yield* Effect.promise(() => writeFile(target, content, { mode: 0o600, flag: "w" }))
+      yield* writeTemporary(target, content)
     }))
 
     const control = yield* createReviewControl(path, file)
@@ -227,7 +248,7 @@ describe("harness review controls", () => {
     yield* Fiber.join(other)
     expect(yield* second.read("opencode")).toEqual({ enabled: false })
     expect(yield* second.read("claude")).toEqual({ enabled: false })
-    const names = yield* Effect.promise(() => readdir(join(path, "..")))
+    const names = yield* fs.readDirectory(paths.join(path, ".."))
     expect(names).toEqual(["jevvy.jsonc"])
   })))
 

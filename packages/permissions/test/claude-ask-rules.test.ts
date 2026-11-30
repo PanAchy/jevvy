@@ -1,30 +1,44 @@
-import { execFile } from "node:child_process"
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { promisify } from "node:util"
 import { describe, expect, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
+import * as FileSystem from "effect/FileSystem"
+import * as Path from "effect/Path"
+import * as Schema from "effect/Schema"
 import * as Sink from "effect/Sink"
 import * as Stream from "effect/Stream"
+import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as TestClock from "effect/testing/TestClock"
-import * as NodeServices from "@effect/platform-node/NodeServices"
 import { hasHostAsk, loadAskRules as inspectAskRules } from "../src/claude/ask-rules.ts"
 
 const loadAskRules = (cwd: string, configDir: string) => inspectAskRules(cwd, configDir).pipe(Effect.provide(NodeServices.layer))
 
-const exec = promisify(execFile)
+const scratch = (prefix: string) => Effect.flatMap(
+  FileSystem.FileSystem,
+  (fs) => fs.makeTempDirectoryScoped({ prefix }),
+)
 
-const makeScratch = (prefix: string) => Effect.gen(function*() {
-  const parent = join(tmpdir(), "opencode")
-  yield* Effect.promise(() => mkdir(parent, { recursive: true }))
+class GitFixtureError extends Schema.TaggedError<GitFixtureError>()("GitFixtureError", {
+  command: Schema.Array(Schema.String),
+  code: Schema.Finite,
+  stderr: Schema.String,
+}) {}
 
-  return yield* Effect.promise(() => mkdtemp(join(parent, prefix)))
-})
+const git = (args: ReadonlyArray<string>, cwd?: string) => Effect.scoped(Effect.gen(function*() {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const handle = yield* spawner.spawn(ChildProcess.make("git", [...args], cwd === undefined ? undefined : { cwd }))
+
+  const { code, stderr } = yield* Effect.all({
+    code: handle.exitCode,
+    stdout: Stream.mkString(Stream.decodeText(handle.stdout)),
+    stderr: Stream.mkString(Stream.decodeText(handle.stderr)),
+  }, { concurrency: "unbounded" })
+
+  if (code !== 0) return yield* new GitFixtureError({ command: [...args], code, stderr: stderr.trim() })
+}))
 
 describe("Claude Code configured asks", () => {
   it.each(["Bash(git *)", "Bash(git:*)", "Bash(git status)", "*", "B*", "B*(git *)", "Bash(**)"])("delegates the exact supported nomination %s", (rule) => {
@@ -135,67 +149,63 @@ describe("Claude Code configured asks", () => {
   })
 
   it.effect("reads user, shared project, and local settings without changing user configuration", () => Effect.gen(function*() {
-    const root = yield* makeScratch("claude-asks-")
-    const project = join(root, "project")
-    const directory = join(project, ".claude")
-    const user = join(root, "user")
+    const fs = yield* FileSystem.FileSystem
+    const paths = yield* Path.Path
+    const root = yield* scratch("claude-asks-")
+    const project = paths.join(root, "project")
+    const directory = paths.join(project, ".claude")
+    const user = paths.join(root, "user")
 
-    try {
-      yield* Effect.promise(() => mkdir(directory, { recursive: true }))
-      yield* Effect.promise(() => mkdir(user))
-      yield* Effect.promise(() => writeFile(join(user, "settings.json"), '{"permissions":{"ask":["Bash(git push *)"]}}'))
-      yield* Effect.promise(() => writeFile(join(directory, "settings.json"), '{"permissions":{"ask":["Bash(pnpm build)"]}}'))
-      yield* Effect.promise(() => writeFile(join(directory, "settings.local.json"), '{"permissions":{"ask":["Bash"]}}'))
+    yield* fs.makeDirectory(directory, { recursive: true })
+    yield* fs.makeDirectory(user)
+    yield* fs.writeFileString(paths.join(user, "settings.json"), '{"permissions":{"ask":["Bash(git push *)"]}}')
+    yield* fs.writeFileString(paths.join(directory, "settings.json"), '{"permissions":{"ask":["Bash(pnpm build)"]}}')
+    yield* fs.writeFileString(paths.join(directory, "settings.local.json"), '{"permissions":{"ask":["Bash"]}}')
 
-      expect(yield* loadAskRules(project, user)).toEqual(["Bash(git push *)", "Bash(pnpm build)", "Bash"])
+    expect(yield* loadAskRules(project, user)).toEqual(["Bash(git push *)", "Bash(pnpm build)", "Bash"])
 
-      yield* Effect.promise(() => writeFile(join(directory, "settings.local.json"), "not json"))
-      expect(yield* loadAskRules(project, user)).toBeUndefined()
-    } finally {
-      yield* Effect.promise(() => rm(root, { recursive: true, force: true }))
-    }
-  }))
+    yield* fs.writeFileString(paths.join(directory, "settings.local.json"), "not json")
+    expect(yield* loadAskRules(project, user)).toBeUndefined()
+  }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect("reads project-local approvals from the repository root when invoked in a subdirectory", () => Effect.gen(function*() {
-    const root = yield* makeScratch("claude-repo-")
-    const nested = join(root, "packages", "app")
-    const local = join(root, ".claude")
+    const fs = yield* FileSystem.FileSystem
+    const paths = yield* Path.Path
+    const root = yield* scratch("claude-repo-")
+    const nested = paths.join(root, "packages", "app")
+    const local = paths.join(root, ".claude")
 
-    try {
-      yield* Effect.promise(() => exec("git", ["init", "-q", root]))
-      yield* Effect.promise(() => mkdir(nested, { recursive: true }))
-      yield* Effect.promise(() => mkdir(local))
-      yield* Effect.promise(() => writeFile(join(local, "settings.json"), '{"permissions":{"ask":["Bash(pnpm build)"]}}'))
-      yield* Effect.promise(() => writeFile(join(local, "settings.local.json"), '{"permissions":{"ask":["Bash(git push *)"]}}'))
+    yield* git(["init", "-q", root])
+    yield* fs.makeDirectory(nested, { recursive: true })
+    yield* fs.makeDirectory(local)
+    yield* fs.writeFileString(paths.join(local, "settings.json"), '{"permissions":{"ask":["Bash(pnpm build)"]}}')
+    yield* fs.writeFileString(paths.join(local, "settings.local.json"), '{"permissions":{"ask":["Bash(git push *)"]}}')
 
-      expect(yield* loadAskRules(nested, join(root, "user"))).toEqual(["Bash(pnpm build)", "Bash(git push *)"])
-    } finally {
-      yield* Effect.promise(() => rm(root, { recursive: true, force: true }))
-    }
-  }))
+    expect(yield* loadAskRules(nested, paths.join(root, "user"))).toEqual(["Bash(pnpm build)", "Bash(git push *)"])
+  }).pipe(Effect.provide(NodeServices.layer)))
 
   it.effect("reads both worktree settings and primary-repository local settings", () => Effect.gen(function*() {
-    const parent = yield* makeScratch("claude-worktree-")
-    const repo = join(parent, "repo")
-    const worktree = join(parent, "worktree")
+    const fs = yield* FileSystem.FileSystem
+    const paths = yield* Path.Path
+    const parent = yield* scratch("claude-worktree-")
+    const repo = paths.join(parent, "repo")
+    const worktree = paths.join(parent, "worktree")
 
-    try {
-      yield* Effect.promise(() => exec("git", ["init", "-q", repo]))
-      yield* Effect.promise(() => exec("git", ["-c", "user.name=Smoke", "-c", "user.email=smoke@example.invalid", "commit", "--allow-empty", "-qm", "fixture"], { cwd: repo }))
-      yield* Effect.promise(() => exec("git", ["worktree", "add", "--detach", worktree], { cwd: repo }))
-      yield* Effect.promise(() => mkdir(join(repo, ".claude")))
-      yield* Effect.promise(() => mkdir(join(worktree, ".claude")))
-      yield* Effect.promise(() => writeFile(join(repo, ".claude", "settings.local.json"), '{"permissions":{"ask":["Bash(git push *)"]}}'))
-      yield* Effect.promise(() => writeFile(join(worktree, ".claude", "settings.json"), '{"permissions":{"ask":["Bash(pnpm build)"]}}'))
-      expect(yield* loadAskRules(worktree, join(parent, "user"))).toEqual(["Bash(pnpm build)", "Bash(git push *)"])
-    } finally {
-      yield* Effect.promise(() => rm(parent, { recursive: true, force: true }))
-    }
-  }))
+    yield* git(["init", "-q", repo])
+    yield* git(["-c", "user.name=Smoke", "-c", "user.email=smoke@example.invalid", "commit", "--allow-empty", "-qm", "fixture"], repo)
+    yield* git(["worktree", "add", "--detach", worktree], repo)
+    yield* fs.makeDirectory(paths.join(repo, ".claude"))
+    yield* fs.makeDirectory(paths.join(worktree, ".claude"))
+    yield* fs.writeFileString(paths.join(repo, ".claude", "settings.local.json"), '{"permissions":{"ask":["Bash(git push *)"]}}')
+    yield* fs.writeFileString(paths.join(worktree, ".claude", "settings.json"), '{"permissions":{"ask":["Bash(pnpm build)"]}}')
+    expect(yield* loadAskRules(worktree, paths.join(parent, "user"))).toEqual(["Bash(pnpm build)", "Bash(git push *)"])
+  }).pipe(Effect.provide(NodeServices.layer)))
 
   for (const mode of ["timeout", "interrupt"] as const) {
     it.effect(`releases Git inspection on ${mode} without granting approval`, () => Effect.gen(function*() {
-      const root = yield* makeScratch("claude-git-scope-")
+      const fs = yield* FileSystem.FileSystem
+      const paths = yield* Path.Path
+      const root = yield* scratch("claude-git-scope-")
       const entered = yield* Deferred.make<void>()
       let released = false
 
@@ -208,28 +218,24 @@ describe("Claude Code configured asks", () => {
         () => Effect.sync(() => { released = true }),
       ))
 
-      try {
-        yield* Effect.promise(() => mkdir(join(root, ".git")))
+      yield* fs.makeDirectory(paths.join(root, ".git"))
 
-        const fiber = yield* inspectAskRules(root, join(root, "user")).pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner), Effect.provide(NodeServices.layer), Effect.forkChild,
-        )
+      const fiber = yield* inspectAskRules(root, paths.join(root, "user")).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner), Effect.provide(NodeServices.layer), Effect.forkChild,
+      )
 
-        yield* Deferred.await(entered)
+      yield* Deferred.await(entered)
 
-        if (mode === "timeout") {
-          yield* TestClock.adjust("2 seconds")
-          expect(yield* Fiber.join(fiber)).toBeUndefined()
-        } else {
-          yield* Fiber.interrupt(fiber)
-          const exit = yield* Fiber.await(fiber)
-          expect(Exit.isFailure(exit)).toBe(true)
-        }
-
-        expect(released).toBe(true)
-      } finally {
-        yield* Effect.promise(() => rm(root, { recursive: true, force: true }))
+      if (mode === "timeout") {
+        yield* TestClock.adjust("2 seconds")
+        expect(yield* Fiber.join(fiber)).toBeUndefined()
+      } else {
+        yield* Fiber.interrupt(fiber)
+        const exit = yield* Fiber.await(fiber)
+        expect(Exit.isFailure(exit)).toBe(true)
       }
-    }))
+
+      expect(released).toBe(true)
+    }).pipe(Effect.provide(NodeServices.layer)))
   }
 })

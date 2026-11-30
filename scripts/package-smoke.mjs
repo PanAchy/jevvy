@@ -219,13 +219,20 @@ try {
   ensure(missingCredentialHook.stdout === "", "Claude Code hook wrote stdout without credentials")
   ensure(missingCredentialHook.stderr === "", "Claude Code hook wrote stderr without credentials")
 
-  const setupNotificationHook = runClaudeHook(JSON.stringify({
+  const sessionStartInput = JSON.stringify({
     session_id: "package-smoke",
     transcript_path: join(temporary, "transcript.jsonl"),
     cwd: temporary,
     hook_event_name: "SessionStart",
     source: "startup",
-  }))
+  })
+
+  const bomPrefixedHook = runClaudeHook(`\uFEFF${sessionStartInput}`)
+  ensure(bomPrefixedHook.status === 0, "Claude Code hook failed on BOM-prefixed input")
+  ensure(bomPrefixedHook.stdout === "", "Claude Code hook wrote stdout for BOM-prefixed input")
+  ensure(bomPrefixedHook.stderr === "", "Claude Code hook wrote stderr for BOM-prefixed input")
+
+  const setupNotificationHook = runClaudeHook(sessionStartInput)
 
   ensure(setupNotificationHook.status === 0, "Claude Code hook failed to report unavailable setup")
   ensure(setupNotificationHook.stderr === "", "Claude Code hook wrote stderr while reporting unavailable setup")
