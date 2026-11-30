@@ -41,7 +41,7 @@ it.live.each(["scope-close", "worker-failure"] as const)("recovers rejected nati
   const started = yield* Deferred.make<void>()
   const layer = makeHistoryWorkersLayer(() => new RejectingTerminationWorker(`const { parentPort } = require('node:worker_threads'); parentPort.postMessage([0]); parentPort.on('message', () => { throw new Error('synthetic crash') });`, { eval: true }))
   yield* Effect.scoped(Effect.gen(function*() {
-    const worker = yield* (yield* HistoryWorkers).open("unused", Ref.update(terminationFailures, (count) => count + 1))
+    const worker = yield* (yield* HistoryWorkers).open("unused", Ref.update(terminationFailures, (count) => count + 1), () => {})
     const run = yield* worker.run(() => Effect.void, { onSpawn: Deferred.succeed(started, undefined).pipe(Effect.asVoid) }).pipe(Effect.forkScoped)
     yield* Deferred.await(started)
 
@@ -57,7 +57,7 @@ it.effect("native constructor exceptions enter the worker typed failure channel"
   const layer = makeHistoryWorkersLayer(() => { throw new Error("synthetic constructor") })
 
   const result = yield* Effect.scoped(Effect.gen(function*() {
-    const worker = yield* (yield* HistoryWorkers).open("unused", Effect.void)
+    const worker = yield* (yield* HistoryWorkers).open("unused", Effect.void, () => {})
 
     return yield* worker.run(() => Effect.void)
   })).pipe(Effect.provide(layer), Effect.result)
@@ -77,7 +77,7 @@ it.live.each(["malformed", "message-error"] as const)("native %s input fails tru
   })
 
   const result = yield* Effect.scoped(Effect.gen(function*() {
-    const worker = yield* (yield* HistoryWorkers).open("unused", Effect.void)
+    const worker = yield* (yield* HistoryWorkers).open("unused", Effect.void, () => {})
 
     return yield* worker.run(() => Effect.void, { onSpawn: Effect.sync(() => { native?.emit("messageerror", new Error("synthetic")) }) })
   })).pipe(Effect.provide(layer), Effect.result, Effect.timeout("5 seconds"))

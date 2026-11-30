@@ -1,14 +1,11 @@
 #!/usr/bin/env node
 
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
-
-const root = dirname(dirname(fileURLToPath(import.meta.url)))
-
-const source = join(root, "README.md")
-
-const destination = join(root, "packages", "permissions", "README.md")
+import * as Effect from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
+import * as Layer from "effect/Layer"
+import * as Path from "effect/Path"
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
+import * as NodePath from "@effect/platform-node/NodePath"
 
 const replaceOne = (content, relative, absolute) => {
   const occurrences = content.split(relative).length - 1
@@ -18,9 +15,7 @@ const replaceOne = (content, relative, absolute) => {
   return content.replace(relative, absolute)
 }
 
-const createReadme = () => {
-  const rootReadme = readFileSync(source, "utf8")
-
+const createReadme = (rootReadme) => {
   const withOpenCodeDemo = replaceOne(
     rootReadme,
     "./assets/jevvy-demo.gif",
@@ -60,22 +55,31 @@ const createReadme = () => {
 
 const command = process.argv[2]
 
-const packageReadme = createReadme()
+await Effect.runPromise(
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const paths = yield* Path.Path
+    const root = paths.dirname(paths.dirname(yield* paths.fromFileUrl(new URL(import.meta.url))))
+    const source = paths.join(root, "README.md")
+    const destination = paths.join(root, "packages", "permissions", "README.md")
+    const packageReadme = createReadme(yield* fs.readFileString(source))
 
-if (command === "prepare") {
-  if (existsSync(destination) && readFileSync(destination, "utf8") !== packageReadme) {
-    throw new Error(`refusing to overwrite ${destination}`)
-  }
+    if (command === "prepare") {
+      if ((yield* fs.exists(destination)) && (yield* fs.readFileString(destination)) !== packageReadme) {
+        throw new Error(`refusing to overwrite ${destination}`)
+      }
 
-  writeFileSync(destination, packageReadme)
-} else if (command === "clean") {
-  if (!existsSync(destination)) process.exit(0)
+      yield* fs.writeFileString(destination, packageReadme)
+    } else if (command === "clean") {
+      if (!(yield* fs.exists(destination))) return
 
-  if (readFileSync(destination, "utf8") !== packageReadme) {
-    throw new Error(`refusing to remove modified ${destination}`)
-  }
+      if ((yield* fs.readFileString(destination)) !== packageReadme) {
+        throw new Error(`refusing to remove modified ${destination}`)
+      }
 
-  rmSync(destination)
-} else {
-  throw new Error("usage: package-readme.mjs <prepare|clean>")
-}
+      yield* fs.remove(destination)
+    } else {
+      throw new Error("usage: package-readme.mjs <prepare|clean>")
+    }
+  }).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer))),
+)

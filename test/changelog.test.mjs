@@ -1,5 +1,8 @@
-import { readFileSync } from "node:fs"
-import { describe, expect, it } from "vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { describe, expect, it } from "@effect/vitest"
+import * as Effect from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
+import * as Path from "effect/Path"
 
 import { omitIgnoredThanks } from "../.changeset/changelog.mjs"
 
@@ -30,11 +33,14 @@ describe("Changesets changelog attribution", () => {
 })
 
 describe("public release notes", () => {
-  it("uses user-facing headings in the newest release", () => {
-    const changelog = readFileSync(new URL("../packages/permissions/CHANGELOG.md", import.meta.url), "utf8")
+  it.effect("uses user-facing headings in the newest release", () => Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const filename = yield* path.fromFileUrl(new URL("../packages/permissions/CHANGELOG.md", import.meta.url))
+    const changelog = yield* fs.readFileString(filename)
     const newestRelease = changelog.split(/^## /mu)[1]
 
     expect(newestRelease).toBeDefined()
     expect(newestRelease).not.toMatch(/^### (?:Major|Minor|Patch) Changes$/mu)
-  })
+  }).pipe(Effect.provide(NodeServices.layer)))
 })

@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it } from "@effect/vitest"
 import assert from "node:assert/strict"
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import * as Effect from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
+import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
+import * as NodeServices from "@effect/platform-node/NodeServices"
 import * as history from "../packages/permissions/src/history.ts"
 import { historySchema } from "../packages/permissions/src/history/schema.ts"
 import { historyMetadata } from "../packages/permissions/src/history/metadata-values.ts"
@@ -279,56 +280,57 @@ it.each([["worker", "not-a-worker-id"], ["thread", 1]])("rejects invalid worker 
   expect(() => check({ events })).toThrow(/Unexplained/)
 })
 
-const fixture = (use) => {
-  const root = mkdtempSync(join(tmpdir(), "jevvy-contract-test-"))
+const fixture = (use) => Effect.gen(function*() {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "jevvy-contract-test-" })
 
-  try { return use(root) }
-  finally { rmSync(root, { recursive: true, force: true }) }
-}
+  return yield* use({ fs, path, directory })
+}).pipe(Effect.scoped, Effect.provide(NodeServices.layer))
 
-it("enabled tracing cannot silently disappear or become empty", () => fixture((root) => {
-  const filename = join(root, "trace.jsonl")
+it.effect("enabled tracing cannot silently disappear or become empty", () => fixture(({ fs, path, directory }) => Effect.gen(function*() {
+  const filename = path.join(directory, "trace.jsonl")
   expect(() => readHistoryTrace(filename)).toThrow(/did not write/)
-  writeFileSync(filename, "")
+  yield* fs.writeFileString(filename, "")
   expect(() => readHistoryTrace(filename)).toThrow()
-  writeFileSync(filename, JSON.stringify({ pid: 101, thread: 0, timeMs: 1, event: "patch-unavailable" }))
+  yield* fs.writeFileString(filename, JSON.stringify({ pid: 101, thread: 0, timeMs: 1, event: "patch-unavailable" }))
   expect(() => readHistoryTrace(filename)).toThrow(/could not patch/)
   expect(readHistoryTrace(undefined)).toBeUndefined()
-}))
+})))
 
 describe.skipIf(process.platform === "win32")("strict read-only initialized store gate", () => {
-  it("rejects a dangling metrics symlink even with pre-ready busy evidence", () => fixture((root) => {
-    const metrics = join(root, "metrics")
-    symlinkSync(join(root, "missing-store"), metrics)
+  it.effect("rejects a dangling metrics symlink even with pre-ready busy evidence", () => fixture(({ fs, path, directory }) => Effect.gen(function*() {
+    const metrics = path.join(directory, "metrics")
+    yield* fs.symlink(path.join(directory, "missing-store"), metrics)
     expect(() => check({ events: trace([busy]), store: inspectHistory(metrics, codec) })).toThrow()
-  }))
+  })))
 
-  const initialize = (root) => {
-    const metrics = join(root, "metrics")
-    mkdirSync(metrics, { mode: 0o700 })
-    const filename = join(metrics, "history.sqlite")
+  const initialize = ({ fs, path }, root) => Effect.gen(function*() {
+    const metrics = path.join(root, "metrics")
+    yield* fs.makeDirectory(metrics, { mode: 0o700 })
+    const filename = path.join(metrics, "history.sqlite")
     const database = new DatabaseSync(filename)
     database.exec(`PRAGMA application_id=1246058070; PRAGMA user_version=1; ${historySchema.table}; ${historySchema.index}`)
     database.prepare("INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?)").run(...Object.values(wireRow))
     database.close()
-    chmodSync(filename, 0o600)
+    yield* fs.chmod(filename, 0o600)
 
-    for (const [name, content] of Object.entries(historyMetadata)) writeFileSync(join(metrics, name), content, { mode: 0o600 })
+    for (const [name, content] of Object.entries(historyMetadata)) yield* fs.writeFileString(path.join(metrics, name), content, { mode: 0o600 })
 
     return { metrics, filename }
-  }
+  })
 
-  it("fully decodes exact data, metadata, SQL, bounds and private paths without writes", () => fixture((root) => {
-    const { metrics, filename } = initialize(root)
-    const bytes = readFileSync(filename)
+  it.effect("fully decodes exact data, metadata, SQL, bounds and private paths without writes", () => fixture(({ fs, path, directory }) => Effect.gen(function*() {
+    const { metrics, filename } = yield* initialize({ fs, path }, directory)
+    const bytes = yield* fs.readFile(filename)
     expect(inspectHistory(metrics, codec)).toEqual({ rows: [row] })
-    expect(readFileSync(filename)).toEqual(bytes)
-  }))
+    expect(yield* fs.readFile(filename)).toEqual(bytes)
+  })))
 
-  it.each(["versioned-empty-schema", "noncanonical-page-size", "wal-header"])("rejects unsupported %s before accepting busy or touching the store", (kind) => fixture((root) => {
-    const metrics = join(root, "metrics")
-    mkdirSync(metrics, { mode: 0o700 })
-    const filename = join(metrics, "history.sqlite")
+  it.effect.each(["versioned-empty-schema", "noncanonical-page-size", "wal-header"])("rejects unsupported %s before accepting busy or touching the store", (kind) => fixture(({ fs, path, directory }) => Effect.gen(function*() {
+    const metrics = path.join(directory, "metrics")
+    yield* fs.makeDirectory(metrics, { mode: 0o700 })
+    const filename = path.join(metrics, "history.sqlite")
     const database = new DatabaseSync(filename)
 
     if (kind === "noncanonical-page-size") database.exec("PRAGMA page_size=8192")
@@ -338,18 +340,18 @@ describe.skipIf(process.platform === "win32")("strict read-only initialized stor
 
     if (kind === "wal-header") database.exec("PRAGMA journal_mode=WAL")
     database.close()
-    chmodSync(filename, 0o600)
+    yield* fs.chmod(filename, 0o600)
 
-    for (const [name, content] of Object.entries(historyMetadata)) writeFileSync(join(metrics, name), content, { mode: 0o600 })
-    const bytes = readFileSync(filename)
-    const entries = readdirSync(metrics)
+    for (const [name, content] of Object.entries(historyMetadata)) yield* fs.writeFileString(path.join(metrics, name), content, { mode: 0o600 })
+    const bytes = yield* fs.readFile(filename)
+    const entries = yield* fs.readDirectory(metrics)
     expect(() => check({ store: inspectHistory(metrics, codec), events: trace([busy]) })).toThrow()
-    expect(readdirSync(metrics)).toEqual(entries)
-    expect(readFileSync(filename)).toEqual(bytes)
-  }))
+    expect(yield* fs.readDirectory(metrics)).toEqual(entries)
+    expect(yield* fs.readFile(filename)).toEqual(bytes)
+  })))
 
-  it.each(["event-bytes", "raw-answer", "schema", "version", "metadata", "mode", "corruption"])("rejects %s instead of classifying store damage as busy", (kind) => fixture((root) => {
-    const { metrics, filename } = initialize(root)
+  it.effect.each(["event-bytes", "raw-answer", "schema", "version", "metadata", "mode", "corruption"])("rejects %s instead of classifying store damage as busy", (kind) => fixture(({ fs, path, directory }) => Effect.gen(function*() {
+    const { metrics, filename } = yield* initialize({ fs, path }, directory)
     const database = new DatabaseSync(filename)
 
     if (kind === "event-bytes") database.exec("UPDATE events SET event_bytes=2")
@@ -361,27 +363,27 @@ describe.skipIf(process.platform === "win32")("strict read-only initialized stor
     if (kind === "version") database.exec("PRAGMA user_version=2")
     database.close()
 
-    if (kind === "metadata") writeFileSync(join(metrics, "AGENTS.md"), "wrong")
+    if (kind === "metadata") yield* fs.writeFileString(path.join(metrics, "AGENTS.md"), "wrong")
 
-    if (kind === "mode") chmodSync(filename, 0o644)
+    if (kind === "mode") yield* fs.chmod(filename, 0o644)
 
-    if (kind === "corruption") writeFileSync(filename, "not-a-database")
+    if (kind === "corruption") yield* fs.writeFileString(filename, "not-a-database")
     expect(() => inspectHistory(metrics, codec)).toThrow()
-  }))
+  })))
 
-  it("does not blindly convert no database/table into success or repair the store", () => fixture((root) => {
-    const metrics = join(root, "metrics")
+  it.effect("does not blindly convert no database/table into success or repair the store", () => fixture(({ fs, path, directory }) => Effect.gen(function*() {
+    const metrics = path.join(directory, "metrics")
     expect(() => check({ store: inspectHistory(metrics, codec) })).toThrow()
-    mkdirSync(metrics, { mode: 0o700 })
-    const filename = join(metrics, "history.sqlite")
+    yield* fs.makeDirectory(metrics, { mode: 0o700 })
+    const filename = path.join(metrics, "history.sqlite")
     const database = new DatabaseSync(filename)
     database.close()
-    chmodSync(filename, 0o600)
-    const before = readFileSync(filename)
+    yield* fs.chmod(filename, 0o600)
+    const before = yield* fs.readFile(filename)
     const store = inspectHistory(metrics, codec)
     expect(store.uninitialized).toBe("missing-events-table")
     expect(() => check({ store })).toThrow()
     expect(check({ store, events: trace([busy]) }).classifiedBusy).toHaveLength(1)
-    expect(readFileSync(filename)).toEqual(before)
-  }))
+    expect(yield* fs.readFile(filename)).toEqual(before)
+  })))
 })

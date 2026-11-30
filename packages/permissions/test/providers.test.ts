@@ -1,5 +1,9 @@
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { describe, expect, it } from "@effect/vitest"
+import * as Effect from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
+import * as Path from "effect/Path"
 import * as Redacted from "effect/Redacted"
-import { describe, expect, it } from "vitest"
 import {
   DEFAULT_OPENROUTER_MODEL,
   DEFAULT_OPENAI_MODEL,
@@ -13,11 +17,18 @@ import {
 import { createConfiguredProvider, providerDisplayName, providerSetupChoices, shippedPolicyProvenance } from "../src/providers.ts"
 import { JevProvider } from "../src/core.ts"
 import * as Schema from "effect/Schema"
-import { readFileSync } from "node:fs"
+
+const readConfigSchema = Effect.gen(function*() {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const filename = yield* path.fromFileUrl(new URL("../../../config.schema.json", import.meta.url))
+
+  return JSON.parse(yield* fs.readFileString(filename))
+}).pipe(Effect.provide(NodeServices.layer))
 
 describe("configured provider creation", () => {
-  it("keeps runtime providers, public schema, and searchable setup choices in sync", () => {
-    const document = JSON.parse(readFileSync(new URL("../../../config.schema.json", import.meta.url), "utf8"))
+  it.effect("keeps runtime providers, public schema, and searchable setup choices in sync", () => Effect.gen(function*() {
+    const document = yield* readConfigSchema
     const names = providerSetupChoices.map(({ value }) => value).sort()
 
     expect(names).toEqual(document.properties.provider.enum.toSorted())
@@ -35,14 +46,14 @@ describe("configured provider creation", () => {
       properties: { apiKey: { type: "string", minLength: 1 } },
     })
     expect(providerSetupChoices.find(({ value }) => value === "zen")?.description).toContain(`paid ${DEFAULT_ZEN_MODEL} default`)
-  })
+  }))
 
   it.each(["openai", "microsoft", "cloudflare", "custom", "laya"] as const)("does not attribute Jev's shipped calibration to %s", (provider) => {
     expect(shippedPolicyProvenance({ provider, requestedModel: "jev-1.13-free" })).toBe("shipped-defaults-unverified")
   })
 
-  it("keeps the published scoped settings schema aligned with runtime constraints", () => {
-    const document = JSON.parse(readFileSync(new URL("../../../config.schema.json", import.meta.url), "utf8"))
+  it.effect("keeps the published scoped settings schema aligned with runtime constraints", () => Effect.gen(function*() {
+    const document = yield* readConfigSchema
     expect(document.$defs.systemOnePresetSettings).toEqual({
       type: "object", additionalProperties: false,
       properties: {
@@ -58,7 +69,7 @@ describe("configured provider creation", () => {
     for (const provider of ["zen", "typesafe", "openrouter", "vercel"]) {
       expect(document.properties.providers.properties[provider]).toEqual({ $ref: "#/$defs/systemOnePresetSettings" })
     }
-  })
+  }))
 
   it.each([
     ["zen", "jev-1.13-free"], ["typesafe", DEFAULT_TYPESAFE_MODEL],
