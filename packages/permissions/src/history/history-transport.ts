@@ -19,7 +19,11 @@ export const terminateHistoryWorker = Effect.fn("ReviewHistory.terminateWorker")
 }).pipe(Effect.interruptible, Effect.timeoutOrElse({ duration: "500 millis", orElse: () => new HistoryTerminationError() })))
 
 export class HistoryWorkers extends Context.Service<HistoryWorkers, {
-  readonly open: (configPath: string, terminationFailed: Effect.Effect<void>) => Effect.Effect<Worker.Worker<unknown, HistoryCommand>, WorkerError.WorkerError>
+  readonly open: (
+    configPath: string,
+    terminationFailed: Effect.Effect<void>,
+    workerFault: () => void,
+  ) => Effect.Effect<Worker.Worker<unknown, HistoryCommand>, WorkerError.WorkerError>
 }>()("jevvy/HistoryWorkers") {}
 
 const PlatformFrame = Schema.Union([
@@ -28,7 +32,7 @@ const PlatformFrame = Schema.Union([
 ])
 
 export const makeHistoryWorkersLayer = (spawn: (configPath: string) => NativeWorker) => Layer.succeed(HistoryWorkers, HistoryWorkers.of({
-  open: Effect.fn("ReviewHistory.openWorker")(function*(configPath, terminationFailed) {
+  open: Effect.fn("ReviewHistory.openWorker")(function*(configPath, terminationFailed, workerFault) {
     const platform = Worker.makePlatform<string>()({
       setup: ({ worker: path, scope }) => Effect.gen(function*() {
         const worker = yield* Effect.try({
@@ -44,13 +48,23 @@ export const makeHistoryWorkersLayer = (spawn: (configPath: string) => NativeWor
         return worker
       }),
       listen: ({ port, emit, deferred }) => Effect.sync(() => {
-        const fail = () => Deferred.doneUnsafe(deferred, Exit.fail(new WorkerError.WorkerError({ reason: new WorkerError.WorkerReceiveError({ message: "History worker transport failed" }) })))
+        const fail = (exitCode?: number) => Deferred.doneUnsafe(deferred, Exit.fail(new WorkerError.WorkerError({
+          reason: new WorkerError.WorkerReceiveError({
+            message: "History worker transport failed",
+            cause: exitCode === undefined ? undefined : { exitCode },
+          }),
+        })))
+
+        const fault = () => {
+          workerFault()
+          fail()
+        }
 
         const message = (cause: unknown) => {
           const decoded = Schema.decodeUnknownResult(PlatformFrame, { onExcessProperty: "error" })(cause)
 
           if (Result.isFailure(decoded)) {
-            fail()
+            fault()
 
             return
           }
@@ -58,16 +72,16 @@ export const makeHistoryWorkersLayer = (spawn: (configPath: string) => NativeWor
           emit(decoded.success)
         }
 
-        const exit = () => {
-          fail()
+        const exit = (code: number) => {
+          fail(code)
           port.off("message", message)
-          port.off("messageerror", fail)
-          port.off("error", fail)
+          port.off("messageerror", fault)
+          port.off("error", fault)
         }
 
         port.on("message", message)
-        port.on("messageerror", fail)
-        port.on("error", fail)
+        port.on("messageerror", fault)
+        port.on("error", fault)
         port.once("exit", exit)
       }),
     })
