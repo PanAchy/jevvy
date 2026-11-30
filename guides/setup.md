@@ -8,11 +8,10 @@ Use `npx @jevvy/permissions init` for the guided path. This page covers manual i
 opencode plugin add @jevvy/permissions
 ```
 
-The OpenCode 2.0.27 requirement applies starting in Jevvy Permissions 0.6.0. For OpenCode v2 versions before 2.0.27, use Jevvy Permissions 0.5.1:
+Jevvy Permissions 0.10.0 and newer require OpenCode 2.2.2 or newer. If you cannot upgrade OpenCode, pin Jevvy Permissions to a compatible release:
 
-```bash
-opencode plugin add @jevvy/permissions@0.5.1
-```
+- OpenCode 2.0.27 through 2.2.1: `opencode plugin add @jevvy/permissions@0.9.0`
+- OpenCode v2 before 2.0.27: `opencode plugin add @jevvy/permissions@0.5.1`
 
 ## Claude Code
 

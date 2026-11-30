@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
-import { layer as nodePathLayer } from "./node-path.ts"
+import * as NodePath from "@effect/platform-node/NodePath"
 import { globalJevvyConfigPath, loadJevvyConfig } from "../config.ts"
 import { createPermissionReviewer } from "../engine.ts"
 import { createConfiguredProvider, shippedPolicyProvenance } from "../providers.ts"
@@ -30,7 +30,7 @@ export default Plugin.define({
   id: "jevvy.permissions",
   effect: Effect.fn("JevvyPlugin.setup")(function*(ctx) {
     const configPath = globalJevvyConfigPath()
-    const control = yield* createReviewControl(configPath).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, nodePathLayer)))
+    const control = yield* createReviewControl(configPath).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)))
     let problem: string | undefined
 
     const toggle = Effect.fn("JevvyPlugin.toggle")(function*(): Effect.fn.Return<ReviewSnapshot, ReviewControlError> {
