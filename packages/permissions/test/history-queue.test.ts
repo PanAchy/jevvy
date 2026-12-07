@@ -382,7 +382,7 @@ describe.skipIf(process.platform === "win32")("bounded Effect history worker", (
     expect(yield* Ref.get(worker.disposed)).toBe(true)
   }))
 
-  it.effect("a stale acknowledgement cannot settle the next attempt", () => Effect.gen(function*() {
+  it.effect("reports identical writer faults again after a retry commits", () => Effect.gen(function*() {
     const { service, opened } = yield* fixture
     const problems: Array<string | undefined> = []
     const published = yield* Deferred.make<HistoryObserver | undefined>()
@@ -400,27 +400,27 @@ describe.skipIf(process.platform === "win32")("bounded Effect history worker", (
     yield* observer.observe(observation("first"))
     const first = yield* Queue.take(opened)
     yield* Deferred.succeed(first.ready, undefined)
-    const firstAppend = yield* Queue.take(first.sent)
+    yield* Queue.take(first.sent)
     yield* Queue.offer(first.replies, HistoryReply.cases.Failed.make({ kind: "busy" }))
     yield* TestClock.adjust("1 millis")
     yield* TestClock.adjust("30000 millis")
     yield* TestClock.adjust("1 millis")
 
     const second = yield* Queue.take(opened)
-    yield* Queue.offer(first.replies, HistoryReply.cases.Stored.make({ sequence: firstAppend.sequence }))
     yield* Deferred.succeed(second.ready, undefined)
     yield* observer.observe(observation("second"))
     const secondAppend = yield* Queue.take(second.sent)
     expect(secondAppend.sequence).toBe(1)
     yield* Queue.offer(second.replies, HistoryReply.cases.Stored.make({ sequence: secondAppend.sequence }))
     yield* TestClock.adjust("1 millis")
+    expect(problems).toEqual([expect.stringContaining("busy"), undefined])
 
-    for (let index = 0; index < 20; index++) yield* Effect.yieldNow
+    yield* Queue.offer(second.replies, HistoryReply.cases.Failed.make({ kind: "busy" }))
+    yield* TestClock.adjust("1 millis")
     yield* Deferred.succeed(close, undefined)
     yield* TestClock.adjust("600 millis")
     yield* Fiber.join(running)
 
-    expect(problems.some((message) => message?.includes("busy"))).toBe(true)
-    expect(problems.some((message) => message?.includes("worker"))).toBe(false)
+    expect(problems).toEqual([expect.stringContaining("busy"), undefined, expect.stringContaining("busy")])
   }))
 })

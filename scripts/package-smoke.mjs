@@ -7,6 +7,7 @@ import { execFileSync, spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { runInitSmoke } from "./init-smoke.mjs"
 
@@ -34,6 +35,20 @@ ensure(npmCli !== undefined, "package smoke must be run through npm")
 
 const runNpm = (arguments_, options) => execFileSync(process.execPath, [npmCli, ...arguments_], options)
 
+const permissionsWorkspace = join(repo, "packages", "permissions")
+
+const sourceManifestPath = join(permissionsWorkspace, "package.json")
+
+const sourceManifest = readFileSync(sourceManifestPath, "utf8")
+
+const packStatePath = join(repo, ".agents", "permissions-pack-state.json")
+
+const ensurePackRestored = () => {
+  ensure(readFileSync(sourceManifestPath, "utf8") === sourceManifest, "npm pack did not restore the source manifest")
+  ensure(!existsSync(join(permissionsWorkspace, "README.md")), "npm pack left its generated README behind")
+  ensure(!existsSync(packStatePath), "npm pack left its recovery state behind")
+}
+
 const collectDependencyVersions = (dependencies, packageName, versions = new Set()) => {
   if (dependencies === undefined) return versions
 
@@ -59,6 +74,21 @@ if (expectedArchitecture !== undefined) {
 }
 
 try {
+  const failedPack = spawnSync(process.execPath, [npmCli, "pack", "--workspace=@jevvy/permissions", "--pack-destination", join(temporary, "missing-pack-destination")], {
+    cwd: repo,
+    env: npmEnvironment,
+    encoding: "utf8",
+    timeout: 120_000,
+  })
+
+  ensure(
+    failedPack.status !== 0 && failedPack.stderr?.includes("ENOENT") && failedPack.stderr.includes("missing-pack-destination"),
+    `npm pack did not reach the expected tarball write failure:\n${failedPack.stdout}\n${failedPack.stderr}`,
+  )
+
+  for (let attempt = 0; attempt < 100 && existsSync(packStatePath); attempt++) await delay(50)
+  ensurePackRestored()
+
   const packDirectory = join(temporary, "pack")
 
   mkdirSync(packDirectory)
@@ -68,6 +98,7 @@ try {
     env: npmEnvironment,
     stdio: "pipe",
   })
+  ensurePackRestored()
 
   const tarballs = readdirSync(packDirectory)
     .filter((name) => name.endsWith(".tgz"))
@@ -75,13 +106,17 @@ try {
 
   ensure(tarballs.length === 1, `expected one tarball, found ${tarballs.length}`)
 
-  for (const tarball of tarballs) ensure(statSync(tarball).size < 1_000_000, `${tarball} unexpectedly exceeds 1 MB`)
+  const [tarball] = tarballs
+  ensure(statSync(tarball).size < 1_000_000, `${tarball} unexpectedly exceeds 1 MB`)
+  const packedManifest = JSON.parse(execFileSync("tar", ["-xOzf", tarball, "package/package.json"], { encoding: "utf8" }))
+  ensure(!Object.hasOwn(packedManifest, "scripts"), "packed permissions manifest contains scripts")
+  ensure(!Object.hasOwn(packedManifest, "devDependencies"), "packed permissions manifest contains devDependencies")
 
   const consumer = join(temporary, "consumer")
 
   mkdirSync(consumer)
   writeFileSync(join(consumer, "package.json"), JSON.stringify({ private: true, type: "module" }))
-  runNpm(["install", "--no-audit", "--no-fund", ...tarballs], {
+  runNpm(["install", "--no-audit", "--no-fund", tarball], {
     cwd: consumer,
     env: npmEnvironment,
     stdio: "pipe",
@@ -413,7 +448,7 @@ try {
     "package left its generated README in the workspace",
   )
 
-  console.log(`package smoke passed: ${tarballs.map((tarball) => `${statSync(tarball).size} bytes`).join(", ")}`)
+  console.log(`package smoke passed: ${statSync(tarball).size} bytes`)
 } finally {
   rmSync(temporary, { recursive: true, force: true })
 }

@@ -1,8 +1,8 @@
 import { expect, describe, it } from "vitest"
 import { initialTransition, setup, transition, types, type SnapshotFrom } from "xstate"
-import { eventBytes, projectHistory, type HistoryProblem } from "../src/history.ts"
+import { eventBytes, projectHistory } from "../src/history.ts"
 import {
-  createHistoryMachine, intentsOf, type HistoryContext, type HistoryEventPayload, type HistoryIntent,
+  advanceHistory, createHistoryMachine, intentsOf, type HistoryContext, type HistoryDiagnostics, type HistoryEventPayload, type HistoryIntent,
 } from "../src/history/history-machine.ts"
 import { HistoryCommand, HistoryReply } from "../src/history/history-protocol.ts"
 
@@ -37,7 +37,6 @@ interface Ledger {
   readonly disposed: Set<number>
   readonly lastSequence: Map<number, number>
   readonly pending: Map<number, { readonly tag: string; readonly sequence: number } | undefined>
-  lastReport: HistoryProblem | undefined
 }
 
 class Violation extends Error {
@@ -55,7 +54,6 @@ const emptyLedger = (): Ledger => ({
   disposed: new Set(),
   lastSequence: new Map(),
   pending: new Map(),
-  lastReport: undefined,
 })
 
 const cloneLedger = (ledger: Ledger): Ledger => ({
@@ -64,7 +62,6 @@ const cloneLedger = (ledger: Ledger): Ledger => ({
   disposed: new Set(ledger.disposed),
   lastSequence: new Map(ledger.lastSequence),
   pending: new Map(ledger.pending),
-  lastReport: ledger.lastReport,
 })
 
 const applyIntents = (ledger: Ledger, context: HistoryContext, intents: readonly HistoryIntent[]): Ledger => {
@@ -76,10 +73,6 @@ const applyIntents = (ledger: Ledger, context: HistoryContext, intents: readonly
         if (next.opened.has(intent.attemptId)) throw new Violation("attempt opened twice")
         next.opened.add(intent.attemptId)
         next.pending.set(intent.attemptId, undefined)
-        break
-      case "Report":
-        if (next.lastReport === intent.problem) throw new Violation("duplicate report")
-        next.lastReport = intent.problem
         break
       case "Dispose":
         next.disposed.add(intent.attemptId)
@@ -132,13 +125,13 @@ const checkStale = (before: Snapshot, after: Snapshot, event: HistoryEventPayloa
     after.context.settled !== before.context.settled ||
     after.context.stopping !== before.context.stopping ||
     after.context.attemptLive !== before.context.attemptLive ||
-    after.context.reported !== before.context.reported ||
+    after.context.diagnostics !== before.context.diagnostics ||
     after.context.closeAcknowledged !== before.context.closeAcknowledged ||
     after.context.buffer.length !== before.context.buffer.length) {
     throw new Violation("stale event changed the current attempt")
   }
 
-  if (intents.some((intent) => intent.type !== "Report")) throw new Violation("stale event emitted protocol effects")
+  if (intents.length > 0) throw new Violation("stale event emitted protocol effects")
 }
 
 interface SnapshotView {
@@ -178,7 +171,7 @@ const checkExit = (before: SnapshotView, after: SnapshotView, event: HistoryEven
   const current = before.context
 
   if (current.closeAcknowledged && event.code === 0) {
-    if (after.value !== before.value || after.context.reported !== current.reported) throw new Violation("normal exit after close changed the attempt")
+    if (after.value !== before.value || after.context.diagnostics !== current.diagnostics) throw new Violation("normal exit after close changed the attempt")
 
     if (intents.length > 0) throw new Violation("normal exit after close emitted effects")
 
@@ -186,7 +179,7 @@ const checkExit = (before: SnapshotView, after: SnapshotView, event: HistoryEven
   }
 
   if (current.closeAcknowledged) {
-    if (after.context.reported !== "worker") throw new Violation("abnormal exit after close was not reported")
+    if (after.context.diagnostics.writer !== "worker") throw new Violation("abnormal exit after close was not reported")
 
     return
   }
@@ -204,16 +197,16 @@ const checkAdmission = (before: SnapshotView, after: SnapshotView, event: Histor
   if (event.type !== "Observe" || before.value !== "stopped") return
 
   if (after.context.buffer.length !== before.context.buffer.length ||
-    after.context.reported !== before.context.reported ||
+    after.context.diagnostics !== before.context.diagnostics ||
     intents.length > 0) {
     throw new Violation("terminal admission changed history")
   }
 }
 
-const checkSettledFailure = (context: Pick<HistoryContext, "stopping" | "settled">, event: HistoryEventPayload, intents: readonly HistoryIntent[]) => {
+const checkSettledFailure = (context: Pick<HistoryContext, "stopping" | "settled">, event: HistoryEventPayload, report: HistoryDiagnostics | undefined) => {
   if (event.type !== "FinalizeTimeout" || !context.stopping || !context.settled) return
 
-  if (intents.some((intent) => intent.type === "Report")) throw new Violation("settled failure also timed out")
+  if (report !== undefined) throw new Violation("settled failure also timed out")
 }
 
 const clearReply = (ledger: Ledger, before: Snapshot, event: HistoryEventPayload): Ledger => {
@@ -225,15 +218,14 @@ const clearReply = (ledger: Ledger, before: Snapshot, event: HistoryEventPayload
 }
 
 const record = (machine: Machine, before: Snapshot, event: HistoryEventPayload, ledger: Ledger) => {
-  const [after, effects] = transition(machine, before, event)
-  const intents = intentsOf(effects)
+  const { next: after, intents, report } = advanceHistory(machine, before, event)
   checkStale(before, after, event, intents)
   checkReply(before, after, event)
   checkExit(before, after, event, intents)
   checkAdmission(before, after, event, intents)
-  checkSettledFailure(before.context, event, intents)
+  checkSettledFailure(before.context, event, report)
 
-  return { after, intents, ledger: applyIntents(clearReply(ledger, before, event), before.context, intents) }
+  return { after, intents, report, ledger: applyIntents(clearReply(ledger, before, event), before.context, intents) }
 }
 
 const candidates = (snapshot: Snapshot, budget: Budget): readonly HistoryEventPayload[] => {
@@ -303,6 +295,7 @@ const candidates = (snapshot: Snapshot, budget: Budget): readonly HistoryEventPa
       { type: "AppendTimeout", attemptId: attemptId - 1 },
       { type: "BackoffElapsed", attemptId: attemptId - 1 },
       { type: "FinalizeTimeout", attemptId: attemptId - 1 },
+      { type: "TerminationFailed", attemptId: attemptId - 1 },
       { type: "Exit", attemptId: attemptId - 1, code: 0 },
       { type: "Exit", attemptId: attemptId - 1, code: 23 },
       { type: "Reply", attemptId: attemptId - 1, reply: HistoryReply.cases.Stored.make({ sequence: current.sequence }) },
@@ -320,7 +313,6 @@ const ledgerKey = (ledger: Ledger) => JSON.stringify({
   disposed: [...ledger.disposed].sort((left, right) => left - right),
   lastSequence: [...ledger.lastSequence].sort(([left], [right]) => left - right),
   pending: [...ledger.pending].sort(([left], [right]) => left - right),
-  lastReport: ledger.lastReport ?? null,
 })
 
 const keyOf = (snapshot: Snapshot, budget: Budget, ledger: Ledger) => JSON.stringify({
@@ -385,7 +377,7 @@ const baseContext = (): HistoryContext => ({
   sequence: 1,
   buffer: [],
   bufferBytes: 0,
-  reported: undefined,
+  diagnostics: { writer: undefined, losses: [] },
   stopping: false,
   settled: false,
   attemptLive: true,
@@ -455,26 +447,14 @@ const brokenAppendWatchdog = () => {
   })
 }
 
-const brokenLateFinalize = () => {
-  const emit = (_intent: HistoryIntent): void => {}
+const hostInBackoff = () => {
+  const machine = createHistoryMachine({ lifetime: "host", limits: { rows: 1 } })
+  const [initial] = initialTransition(machine, { lifetime: "host", maxAttempts: 3 })
+  const starting = advanceHistory(machine, initial, accepted()).next
+  const appending = advanceHistory(machine, starting, { type: "WorkerReady", attemptId: 1 }).next
+  const failed = advanceHistory(machine, appending, { type: "Failure", attemptId: 1, kind: "busy" })
 
-  return setup({
-    schemas: { context: types<HistoryContext>(), events: { FinalizeTimeout: types<{ readonly type: "FinalizeTimeout"; readonly attemptId: number }>() } },
-  }).createMachine({
-    context: { ...baseContext(), stopping: true, settled: true, attemptLive: false },
-    initial: "stopped",
-    states: {
-      stopped: {
-        on: {
-          FinalizeTimeout: ({ context }, enq) => {
-            enq(emit, { type: "Report", problem: "worker" })
-
-            return { context }
-          },
-        },
-      },
-    },
-  })
+  return { machine, failed }
 }
 
 describe("history protocol machine", () => {
@@ -534,10 +514,49 @@ describe("history protocol machine", () => {
   })
 
   it("rejects a report after a settled failure", () => {
-    const machine = brokenLateFinalize()
-    const [initial] = initialTransition(machine)
-    const [after, effects] = transition(machine, initial, { type: "FinalizeTimeout", attemptId: 1 })
-    expect(after.context.settled).toBe(true)
-    expect(() => checkSettledFailure(initial.context, { type: "FinalizeTimeout", attemptId: 1 }, intentsOf(effects))).toThrow(/settled failure also timed out/)
+    const settled = { stopping: true, settled: true }
+    const report = { writer: "worker", losses: [] } satisfies HistoryDiagnostics
+    expect(() => checkSettledFailure(settled, { type: "FinalizeTimeout", attemptId: 1 }, report)).toThrow(/settled failure also timed out/)
+  })
+
+  it("retains known losses and reports repeated writer faults after confirmed recovery", () => {
+    const { machine, failed } = hostInBackoff()
+    expect(failed.report).toEqual({ writer: "busy", losses: [] })
+    const buffering = advanceHistory(machine, failed.next, accepted()).next
+    const overflow = advanceHistory(machine, buffering, accepted())
+    expect(overflow.report).toEqual({ writer: "busy", losses: ["overflow"] })
+
+    const starting = advanceHistory(machine, overflow.next, { type: "BackoffElapsed", attemptId: 1 }).next
+    const ready = advanceHistory(machine, starting, { type: "WorkerReady", attemptId: 2 })
+    expect(ready.report).toBeUndefined()
+    expect(ready.next.context.diagnostics.writer).toBe("busy")
+    const wrong = HistoryReply.cases.Stored.make({ sequence: 2 })
+    expect(advanceHistory(machine, ready.next, { type: "Reply", attemptId: 2, reply: wrong }).report)
+      .toEqual({ writer: "worker", losses: ["overflow"] })
+    const rejected = HistoryReply.cases.Failed.make({ kind: "oversized" })
+    expect(advanceHistory(machine, ready.next, { type: "Reply", attemptId: 2, reply: rejected }).report)
+      .toEqual({ writer: "oversized", losses: ["overflow", "oversized"] })
+    const stored = HistoryReply.cases.Stored.make({ sequence: 1 })
+    const stale = advanceHistory(machine, ready.next, { type: "Reply", attemptId: 1, reply: stored })
+    expect(stale.report).toBeUndefined()
+    const recovered = advanceHistory(machine, stale.next, { type: "Reply", attemptId: 2, reply: stored })
+    expect(recovered.report).toEqual({ writer: undefined, losses: ["overflow"] })
+    const cleanup = advanceHistory(machine, recovered.next, { type: "TerminationFailed", attemptId: 1 })
+    expect(cleanup.report).toBeUndefined()
+    const repeated = advanceHistory(machine, cleanup.next, { type: "Failure", attemptId: 2, kind: "busy" })
+    expect(repeated.report).toEqual({ writer: "busy", losses: ["overflow"] })
+  })
+
+  it.each([false, true])("stops immediately during backoff with queued observations: %s", (queued) => {
+    const { machine, failed } = hostInBackoff()
+    const cleanup = advanceHistory(machine, failed.next, { type: "TerminationFailed", attemptId: 1 })
+    expect(cleanup.report).toBeUndefined()
+    const current = queued ? advanceHistory(machine, cleanup.next, accepted()).next : cleanup.next
+    const stopped = advanceHistory(machine, current, { type: "Stop" })
+    expect(stopped.next.context.settled).toBe(true)
+    expect(stopped.next.context.buffer).toHaveLength(0)
+    expect(stopped.intents).toEqual([{ type: "CancelTimer", attemptId: 1, timer: "backoff" }])
+    expect(stopped.next.context.diagnostics).toEqual({ writer: "busy", losses: queued ? ["undrained"] : [] })
+    expect(advanceHistory(machine, stopped.next, { type: "FinalizeTimeout", attemptId: 1 }).report).toBeUndefined()
   })
 })

@@ -144,10 +144,13 @@ describe("native review presentation", () => {
     expect(display.frames.length).toBe(frameCount)
   }))
 
-  it.effect("deduplicates setup diagnostics and reports them again after recovery", () => Effect.gen(function*() {
+  it.effect("deduplicates diagnostics through toggles and reports them again after recovery", () => Effect.gen(function*() {
     let status: ReviewStatus = { enabled: true, problem: "Configure a provider" }
-    const display = yield* makeDisplay(Effect.sync(() => status), Effect.sync(() => status))
+    const display = yield* makeDisplay(Effect.sync(() => status), Effect.succeed({ enabled: false }))
     yield* Queue.take(display.rendered)
+    yield* display.presentation.refresh
+    expect(display.reports).toEqual(["Configure a provider"])
+    yield* display.presentation.toggle
     yield* display.presentation.refresh
     expect(display.reports).toEqual(["Configure a provider"])
     status = { enabled: true }

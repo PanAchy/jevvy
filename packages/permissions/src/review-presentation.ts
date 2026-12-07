@@ -48,7 +48,8 @@ export class ReviewPresentation extends Context.Service<ReviewPresentation, {
 
       if (disposed) return
       yield* indicator.update(state.enabled)
-      report(state.problem)
+
+      if (operation === "read" || state.problem !== undefined) report(state.problem)
     }, mutex.withPermits(1))
 
     const refresh = Effect.fn("ReviewPresentation.refresh")(function*() {
