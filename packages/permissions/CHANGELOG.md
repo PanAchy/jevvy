@@ -1,5 +1,17 @@
 # @jevvy/permissions
 
+## 0.10.1
+
+### Compatibility
+
+- [#94](https://github.com/PanAchy/jevvy/pull/94) [`05edd87`](https://github.com/PanAchy/jevvy/commit/05edd873cef63c4577b4ae73a237b4851be63f0d) - Update the OpenCode SDK to 2.4.5. The integration still supports OpenCode 2.2.2 and newer.
+
+### Fixes
+
+- [#89](https://github.com/PanAchy/jevvy/pull/89) [`90cc21f`](https://github.com/PanAchy/jevvy/commit/90cc21fe6ba76293649919ab176d5f54b82e1638) - Clear OpenCode history writer warnings after the next successful write. Keep warnings about dropped reviews, show configuration-read errors, and stop repeating active warnings when toggling Jevvy Permissions.
+
+- [#91](https://github.com/PanAchy/jevvy/pull/91) [`88f2747`](https://github.com/PanAchy/jevvy/commit/88f274734fcb507b6548682384cfd5b7333b1b4a) - Remove repository-only scripts and development dependencies from the published npm package.
+
 ## 0.10.0
 
 ### Breaking changes
