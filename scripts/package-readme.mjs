@@ -105,6 +105,17 @@ const isProcessRunning = (pid) => {
   }
 }
 
+const startRecovery = (script, id, npmPid) => Effect.promise(async () => {
+  const recovery = spawn(process.execPath, [script, "recover", id, String(npmPid), String(process.pid)], {
+    detached: true,
+    stdio: "ignore",
+    windowsHide: true,
+  })
+
+  await once(recovery, "spawn")
+  recovery.unref()
+})
+
 const [command, recoveryId, npmOwner, prepareOwner] = process.argv.slice(2)
 
 await Effect.runPromise(
@@ -120,6 +131,10 @@ await Effect.runPromise(
     const stateDirectory = paths.join(root, ".agents")
     const statePath = paths.join(stateDirectory, "permissions-pack-state.json")
 
+    const readOptional = (path) => fs.readFileString(path).pipe(
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
+    )
+
     const replaceManifest = (manifest, mode) => Effect.scoped(Effect.gen(function* () {
       const temporary = yield* fs.makeTempFileScoped({ directory: stateDirectory, prefix: "permissions-manifest-" })
       yield* fs.writeFileString(temporary, manifest)
@@ -128,9 +143,7 @@ await Effect.runPromise(
     }))
 
     const clean = (expectedId) => Effect.gen(function* () {
-      const raw = yield* fs.readFileString(statePath).pipe(
-        Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
-      )
+      const raw = yield* readOptional(statePath)
 
       if (raw === undefined) return
       const state = yield* readPackState(raw)
@@ -144,57 +157,16 @@ await Effect.runPromise(
         yield* replaceManifest(state.manifest, state.mode)
       }
 
-      if (yield* fs.exists(readmePath)) {
-        if ((yield* fs.readFileString(readmePath)) !== state.readme) {
-          throw new Error(`refusing to remove modified ${readmePath}`)
-        }
+      const readme = yield* readOptional(readmePath)
+
+      if (readme !== undefined) {
+        if (readme !== state.readme) throw new Error(`refusing to remove modified ${readmePath}`)
 
         yield* fs.remove(readmePath, { force: true })
       }
 
       yield* fs.remove(statePath, { force: true })
     })
-
-    if (command === "prepare") {
-      const readme = createReadme(yield* fs.readFileString(source))
-
-      if ((yield* fs.exists(readmePath)) && (yield* fs.readFileString(readmePath)) !== readme) {
-        throw new Error(`refusing to overwrite ${readmePath}`)
-      }
-
-      const manifest = yield* fs.readFileString(manifestPath)
-      const mode = (yield* fs.stat(manifestPath)).mode & 0o7777
-      const stripped = stripManifest(manifest)
-      const id = randomUUID()
-      const npmPid = process.env.npm_lifecycle_event === "prepack" ? yield* npmProcessId() : undefined
-      yield* fs.makeDirectory(stateDirectory, { recursive: true, mode: 0o700 })
-      yield* Effect.scoped(Effect.gen(function* () {
-        const temporary = yield* fs.makeTempFileScoped({ directory: stateDirectory, prefix: "permissions-pack-" })
-        yield* fs.writeFileString(temporary, JSON.stringify({ id, manifest, mode, readme }))
-        yield* fs.link(temporary, statePath)
-      }))
-
-      yield* Effect.gen(function* () {
-        if (npmPid !== undefined) {
-          yield* Effect.promise(async () => {
-            const recovery = spawn(process.execPath, [script, "recover", id, String(npmPid), String(process.pid)], {
-              detached: true,
-              stdio: "ignore",
-              windowsHide: true,
-            })
-
-            await once(recovery, "spawn")
-            recovery.unref()
-          })
-        }
-
-        if ((yield* fs.readFileString(manifestPath)) !== manifest) throw new Error(`refusing to overwrite modified ${manifestPath}`)
-        yield* fs.writeFileString(readmePath, readme)
-        yield* replaceManifest(stripped, mode)
-      }).pipe(Effect.onError(() => clean(id)))
-
-      return
-    }
 
     if (command === "clean") return yield* clean(undefined)
 
@@ -208,6 +180,31 @@ await Effect.runPromise(
       return yield* clean(recoveryId)
     }
 
-    throw new Error("usage: package-readme.mjs <prepare|clean>")
+    if (command !== "prepare") throw new Error("usage: package-readme.mjs <prepare|clean>")
+
+    const readme = createReadme(yield* fs.readFileString(source))
+    const existingReadme = yield* readOptional(readmePath)
+
+    if (existingReadme !== undefined && existingReadme !== readme) throw new Error(`refusing to overwrite ${readmePath}`)
+
+    const manifest = yield* fs.readFileString(manifestPath)
+    const mode = (yield* fs.stat(manifestPath)).mode & 0o7777
+    const stripped = stripManifest(manifest)
+    const id = randomUUID()
+    const npmPid = process.env.npm_lifecycle_event === "prepack" ? yield* npmProcessId() : undefined
+    yield* fs.makeDirectory(stateDirectory, { recursive: true, mode: 0o700 })
+    yield* Effect.scoped(Effect.gen(function* () {
+      const temporary = yield* fs.makeTempFileScoped({ directory: stateDirectory, prefix: "permissions-pack-" })
+      yield* fs.writeFileString(temporary, JSON.stringify({ id, manifest, mode, readme }))
+      yield* fs.link(temporary, statePath)
+    }))
+
+    yield* Effect.gen(function* () {
+      if (npmPid !== undefined) yield* startRecovery(script, id, npmPid)
+
+      if ((yield* fs.readFileString(manifestPath)) !== manifest) throw new Error(`refusing to overwrite modified ${manifestPath}`)
+      yield* fs.writeFileString(readmePath, readme)
+      yield* replaceManifest(stripped, mode)
+    }).pipe(Effect.onError(() => clean(id)))
   }).pipe(Effect.withSpan("PackageReadme.run"), Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer))),
 )

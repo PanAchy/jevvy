@@ -106,18 +106,17 @@ try {
 
   ensure(tarballs.length === 1, `expected one tarball, found ${tarballs.length}`)
 
-  for (const tarball of tarballs) {
-    ensure(statSync(tarball).size < 1_000_000, `${tarball} unexpectedly exceeds 1 MB`)
-    const packedManifest = JSON.parse(execFileSync("tar", ["-xOzf", tarball, "package/package.json"], { encoding: "utf8" }))
-    ensure(!Object.hasOwn(packedManifest, "scripts"), "packed permissions manifest contains scripts")
-    ensure(!Object.hasOwn(packedManifest, "devDependencies"), "packed permissions manifest contains devDependencies")
-  }
+  const [tarball] = tarballs
+  ensure(statSync(tarball).size < 1_000_000, `${tarball} unexpectedly exceeds 1 MB`)
+  const packedManifest = JSON.parse(execFileSync("tar", ["-xOzf", tarball, "package/package.json"], { encoding: "utf8" }))
+  ensure(!Object.hasOwn(packedManifest, "scripts"), "packed permissions manifest contains scripts")
+  ensure(!Object.hasOwn(packedManifest, "devDependencies"), "packed permissions manifest contains devDependencies")
 
   const consumer = join(temporary, "consumer")
 
   mkdirSync(consumer)
   writeFileSync(join(consumer, "package.json"), JSON.stringify({ private: true, type: "module" }))
-  runNpm(["install", "--no-audit", "--no-fund", ...tarballs], {
+  runNpm(["install", "--no-audit", "--no-fund", tarball], {
     cwd: consumer,
     env: npmEnvironment,
     stdio: "pipe",
@@ -449,7 +448,7 @@ try {
     "package left its generated README in the workspace",
   )
 
-  console.log(`package smoke passed: ${tarballs.map((tarball) => `${statSync(tarball).size} bytes`).join(", ")}`)
+  console.log(`package smoke passed: ${statSync(tarball).size} bytes`)
 } finally {
   rmSync(temporary, { recursive: true, force: true })
 }
