@@ -106,4 +106,4 @@ Core and engine tests are deterministic and credential-free. Use `it.effect` for
 
 ## Lint
 
-anti-slop is vendored at `tools/oxlint/anti-slop`. Fix semantic findings deliberately. Never silence or weaken a rule just to pass.
+Fix lint findings at their source. Never silence or weaken a rule just to pass.
