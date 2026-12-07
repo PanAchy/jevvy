@@ -243,7 +243,7 @@ describe("history worker lifecycle", () => {
     yield* Fiber.join(life)
   }))
 
-  it.effect("a retired receiver callback cannot settle the current attempt", () => Effect.gen(function*() {
+  it.effect("only the current receiver can confirm recovery and settle the append", () => Effect.gen(function*() {
     const opened = yield* Queue.unbounded<Attempt>()
     const problems: Array<string | undefined> = []
 
@@ -297,6 +297,8 @@ describe("history worker lifecycle", () => {
     yield* (retired as ReplyReceiver)(HistoryReply.cases.Stored.make({ sequence: firstAppend.sequence }))
     yield* TestClock.adjust("1 millis")
     expect(yield* Queue.size(second.sent)).toBe(0)
+    expect(problems).toHaveLength(1)
+    expect(problems[0]).toContain("busy")
 
     const current = yield* Ref.get(second.receive)
 
@@ -312,8 +314,7 @@ describe("history worker lifecycle", () => {
     yield* TestClock.adjust("600 millis")
     yield* Fiber.join(life)
 
-    expect(problems.some((message) => message?.includes("busy"))).toBe(true)
-    expect(problems.some((message) => message?.includes("worker"))).toBe(false)
+    expect(problems).toEqual([expect.stringContaining("busy"), undefined])
   }))
 
   it.effect("observations after terminal settlement are not admitted", () => Effect.gen(function*() {

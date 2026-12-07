@@ -31,7 +31,9 @@ export default Plugin.define({
   effect: Effect.fn("JevvyPlugin.setup")(function*(ctx) {
     const configPath = globalJevvyConfigPath()
     const control = yield* createReviewControl(configPath).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)))
-    let problem: string | undefined
+    let setupProblem: string | undefined
+    let historyProblem: string | undefined
+    const currentProblem = () => setupProblem ?? historyProblem
 
     const toggle = Effect.fn("JevvyPlugin.toggle")(function*(): Effect.fn.Return<ReviewSnapshot, ReviewControlError> {
       const state = yield* control.change("opencode")
@@ -42,14 +44,18 @@ export default Plugin.define({
 
     const registration = yield* ctx.rpc.register(JevvyControl, {
       get: () => control.read("opencode").pipe(Effect.match({
-        onFailure: () => ({ problem: problem ?? `Jevvy could not read ${configPath}. Run npx @jevvy/permissions init or fix the configuration.` }),
-        onSuccess: (state) => problem === undefined ? state : { ...state, problem },
+        onFailure: () => ({ problem: setupProblem ?? `Jevvy could not read ${configPath}. Run npx @jevvy/permissions init or fix the configuration.` }),
+        onSuccess: (state) => {
+          const problem = currentProblem()
+
+          return problem === undefined ? state : { enabled: state.enabled, problem }
+        },
       })),
       toggle: () => toggle().pipe(Effect.orDie),
     }).pipe(Effect.orDie)
 
     yield* ctx.command.transform((editor) => {
-      editor.add(createReviewCommand(toggle(), ctx.session, () => problem))
+      editor.add(createReviewCommand(toggle(), ctx.session, currentProblem))
     })
 
     yield* Effect.gen(function*() {
@@ -109,9 +115,9 @@ export default Plugin.define({
       lifetime: "host",
       configPath,
       report: (message) => {
-        if (message === problem) return
+        if (message === historyProblem) return
 
-        problem = message
+        historyProblem = message
 
         if (message !== undefined) console.warn(message)
       },
@@ -173,8 +179,8 @@ export default Plugin.define({
       })
     })
     }).pipe(Effect.catchTag("PluginSetupError", (error) => Effect.sync(() => {
-      problem = error.message
-      console.warn(problem)
+      setupProblem = error.message
+      console.warn(setupProblem)
     })))
   }),
 })

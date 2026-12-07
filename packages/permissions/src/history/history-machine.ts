@@ -1,4 +1,4 @@
-import { setup, types } from "xstate"
+import { setup, transition, types, type SnapshotFrom } from "xstate"
 import {
   HISTORY_BATCH_BYTES, HISTORY_BATCH_ROWS, HISTORY_QUEUE_BYTES, HISTORY_QUEUE_ROWS,
   type HistoryEvent, type HistoryProblem,
@@ -17,7 +17,17 @@ export type HistoryIntent =
   | { readonly type: "CancelTimer"; readonly attemptId: number; readonly timer: HistoryTimer }
   | { readonly type: "CancelTimers"; readonly attemptId: number }
   | { readonly type: "Dispose"; readonly attemptId: number }
-  | { readonly type: "Report"; readonly problem: HistoryProblem | undefined }
+
+const lossReasons = ["overflow", "oversized", "projection", "undrained"] as const
+
+type HistoryLoss = typeof lossReasons[number]
+
+type WriterFault = Exclude<HistoryProblem, "overflow" | "unsupported-platform">
+
+export interface HistoryDiagnostics {
+  readonly writer: WriterFault | undefined
+  readonly losses: readonly HistoryLoss[]
+}
 
 interface BufferEntry {
   readonly id: string
@@ -40,7 +50,7 @@ export interface HistoryContext {
   readonly sequence: number
   readonly buffer: readonly BufferEntry[]
   readonly bufferBytes: number
-  readonly reported: HistoryProblem | undefined
+  readonly diagnostics: HistoryDiagnostics
   readonly stopping: boolean
   readonly settled: boolean
   readonly attemptLive: boolean
@@ -86,7 +96,7 @@ export type HistoryEventPayload =
   | { readonly type: "BackoffElapsed"; readonly attemptId: number }
   | { readonly type: "FinalizeTimeout"; readonly attemptId: number }
   | { readonly type: "Exit"; readonly attemptId: number; readonly code: number }
-  | { readonly type: "TerminationFailed"; readonly attemptId?: number }
+  | { readonly type: "TerminationFailed"; readonly attemptId: number }
 
 export interface HistoryMachineOptions {
   readonly lifetime: HistoryLifetime
@@ -97,23 +107,33 @@ const TIMEOUTS = { startup: 5000, append: 5000, backoff: 30000 }
 
 const emit = (_intent: HistoryIntent): void => {}
 
-const reportDrop = (context: HistoryContext, kind: HistoryProblem) => {
-  const intents: HistoryIntent[] = context.reported === kind ? [] : [{ type: "Report", problem: kind }]
+const recordLoss = (context: HistoryContext, loss: HistoryLoss): HistoryContext => {
+  const { diagnostics } = context
 
-  return { context: { ...context, reported: kind }, intents }
+  if (diagnostics.losses.includes(loss)) return context
+
+  const losses = lossReasons.filter((reason) => reason === loss || diagnostics.losses.includes(reason))
+
+  return { ...context, diagnostics: { ...diagnostics, losses } }
+}
+
+const setWriterFault = (context: HistoryContext, writer: WriterFault | undefined): HistoryContext => {
+  if (context.diagnostics.writer === writer) return context
+
+  return { ...context, diagnostics: { ...context.diagnostics, writer } }
 }
 
 const observe = (context: HistoryContext, event: ObserveEvent) => {
-  if (context.stopping) return { accepted: false, context, intents: [] as const }
+  if (context.stopping) return { accepted: false, context }
 
-  if ("projectionFailed" in event) return { accepted: false, ...reportDrop(context, "worker") }
+  if ("projectionFailed" in event) return { accepted: false, context: recordLoss(context, "projection") }
 
-  if ("oversized" in event) return { accepted: false, ...reportDrop(context, "oversized") }
+  if ("oversized" in event) return { accepted: false, context: recordLoss(context, "oversized") }
 
   const overRows = context.buffer.length >= context.limits.rows
   const overBytes = context.bufferBytes + event.bytes > context.limits.bytes
 
-  if (overRows || overBytes) return { accepted: false, ...reportDrop(context, "overflow") }
+  if (overRows || overBytes) return { accepted: false, context: recordLoss(context, "overflow") }
 
   return {
     accepted: true,
@@ -122,7 +142,6 @@ const observe = (context: HistoryContext, event: ObserveEvent) => {
       buffer: [...context.buffer, { id: event.id, bytes: event.bytes, event: event.event }],
       bufferBytes: context.bufferBytes + event.bytes,
     },
-    intents: [] as const,
   }
 }
 
@@ -186,7 +205,7 @@ const beginAttempt = (context: HistoryContext) => ({
 const settle = (context: HistoryContext, target: "stopped") => ({
   target,
   context: {
-    ...context,
+    ...(context.buffer.length === 0 ? context : recordLoss(context, "undrained")),
     settled: true,
     attemptLive: false,
     buffer: [] as const,
@@ -195,20 +214,19 @@ const settle = (context: HistoryContext, target: "stopped") => ({
 })
 
 const fail = (context: HistoryContext, kind: HistoryProblem) => {
-  const drop = reportDrop(context, kind)
+  const fault = kind === "overflow" || kind === "unsupported-platform" ? "worker" : kind
 
   const retry: HistoryIntent[] = context.stopping || context.lifetime !== "host"
     ? []
     : [{ type: "StartTimer", attemptId: context.attemptId, timer: "backoff", durationMs: TIMEOUTS.backoff }]
 
   const intents: HistoryIntent[] = [
-    ...drop.intents,
     { type: "CancelTimers" as const, attemptId: context.attemptId },
     ...retry,
     ...(context.attemptLive ? [{ type: "Dispose" as const, attemptId: context.attemptId }] : []),
   ]
 
-  const next = { ...drop.context, attemptLive: false }
+  const next = { ...setWriterFault(context, fault), attemptLive: false }
 
   if (context.stopping) {
     const done = settle(next, "stopped")
@@ -228,13 +246,17 @@ const fail = (context: HistoryContext, kind: HistoryProblem) => {
 }
 
 const receiveStored = (context: HistoryContext, event: { readonly reply: HistoryReply }) => {
-  if (HistoryReply.guards.Failed(event.reply)) return fail(context, event.reply.kind)
+  if (HistoryReply.guards.Failed(event.reply)) {
+    const { kind } = event.reply
+
+    return fail(kind === "oversized" ? recordLoss(context, kind) : context, kind)
+  }
 
   if (!HistoryReply.guards.Stored(event.reply) || event.reply.sequence !== context.sequence) {
     return fail(context, "worker")
   }
 
-  const committed = { ...context, sequence: context.sequence + 1 }
+  const committed = { ...setWriterFault(context, undefined), sequence: context.sequence + 1 }
 
   const intents: HistoryIntent[] = [
     { type: "CancelTimer", attemptId: context.attemptId, timer: "append" },
@@ -280,15 +302,12 @@ const stopFinalize = (context: HistoryContext) => {
 const finalize = (context: HistoryContext) => {
   if (!context.stopping || context.settled) return undefined
 
-  const reported = reportDrop(context, "worker")
-
   const intents: HistoryIntent[] = [
-    ...reported.intents,
     { type: "CancelTimers" as const, attemptId: context.attemptId },
     ...(context.attemptLive ? [{ type: "Dispose" as const, attemptId: context.attemptId }] : []),
   ]
 
-  const done = settle(reported.context, "stopped")
+  const done = settle(setWriterFault(context, "worker"), "stopped")
 
   return { ...done, context: { ...done.context, stopping: true }, intents }
 }
@@ -300,9 +319,7 @@ const isTimer = (value: unknown): value is HistoryTimer => value === "startup" |
 const isIntent = (value: unknown): value is HistoryIntent => {
   if (typeof value !== "object" || value === null || !("type" in value)) return false
 
-  if (!("attemptId" in value) || typeof value.attemptId !== "number") {
-    return value.type === "Report" && "problem" in value && (value.problem === undefined || typeof value.problem === "string")
-  }
+  if (!("attemptId" in value) || typeof value.attemptId !== "number") return false
 
   switch (value.type) {
     case "Open":
@@ -351,7 +368,7 @@ export const createHistoryMachine = (options: HistoryMachineOptions) => {
         BackoffElapsed: types<{ readonly type: "BackoffElapsed"; readonly attemptId: number }>(),
         FinalizeTimeout: types<{ readonly type: "FinalizeTimeout"; readonly attemptId: number }>(),
         Exit: types<{ readonly type: "Exit"; readonly attemptId: number; readonly code: number }>(),
-        TerminationFailed: types<{ readonly type: "TerminationFailed"; readonly attemptId?: number }>(),
+        TerminationFailed: types<{ readonly type: "TerminationFailed"; readonly attemptId: number }>(),
       },
     },
   }).createMachine({
@@ -364,7 +381,7 @@ export const createHistoryMachine = (options: HistoryMachineOptions) => {
       sequence: 1,
       buffer: [],
       bufferBytes: 0,
-      reported: undefined,
+      diagnostics: { writer: undefined, losses: [] },
       stopping: false,
       settled: false,
       attemptLive: false,
@@ -372,12 +389,10 @@ export const createHistoryMachine = (options: HistoryMachineOptions) => {
     }),
     initial: options.lifetime === "invocation" ? "starting" : "dormant",
     on: {
-      TerminationFailed: ({ context }, enq) => {
-        const reported = reportDrop(context, "worker")
+      TerminationFailed: ({ context, event }) => {
+        if (event.attemptId !== context.attemptId || context.diagnostics.writer !== undefined) return undefined
 
-        for (const intent of reported.intents) enq(emit, intent)
-
-        return { context: reported.context }
+        return { context: setWriterFault(context, "worker") }
       },
       FinalizeTimeout: ({ context, event }, enq) => {
         if (event.attemptId !== context.attemptId) return undefined
@@ -396,11 +411,7 @@ export const createHistoryMachine = (options: HistoryMachineOptions) => {
         if (context.closeAcknowledged) {
           if (event.code === 0) return undefined
 
-          const reported = reportDrop(context, "worker")
-
-          for (const intent of reported.intents) enq(emit, intent)
-
-          return { context: reported.context }
+          return { context: setWriterFault(context, "worker") }
         }
 
         if (context.settled || !context.attemptLive) return undefined
@@ -418,10 +429,8 @@ export const createHistoryMachine = (options: HistoryMachineOptions) => {
     states: {
       dormant: {
         on: {
-          Observe: ({ context, event }, enq) => {
+          Observe: ({ context, event }) => {
             const seen = observe(context, event)
-
-            for (const intent of seen.intents) enq(emit, intent)
 
             if (seen.accepted) return { target: "starting", context: seen.context }
 
@@ -442,13 +451,7 @@ export const createHistoryMachine = (options: HistoryMachineOptions) => {
           return { context: { ...context, ...begun } }
         },
         on: {
-          Observe: ({ context, event }, enq) => {
-            const seen = observe(context, event)
-
-            for (const intent of seen.intents) enq(emit, intent)
-
-            return { context: seen.context }
-          },
+          Observe: ({ context, event }) => ({ context: observe(context, event).context }),
           Reply: ({ context, event }, enq) => {
             if (event.attemptId !== context.attemptId) return undefined
 
@@ -460,11 +463,7 @@ export const createHistoryMachine = (options: HistoryMachineOptions) => {
               return { target: result.target, context: result.context }
             }
 
-            const reported = reportDrop(context, "worker")
-
-            for (const intent of reported.intents) enq(emit, intent)
-
-            return { context: reported.context }
+            return { context: setWriterFault(context, "worker") }
           },
           WorkerReady: ({ context, event }, enq) => {
             if (!guardAttempt(context, event)) return undefined
@@ -518,8 +517,6 @@ export const createHistoryMachine = (options: HistoryMachineOptions) => {
           Observe: ({ context, event }, enq) => {
             const seen = observe(context, event)
 
-            for (const intent of seen.intents) enq(emit, intent)
-
             if (!seen.accepted) return { context: seen.context }
             const next = appendIntents(seen.context)
 
@@ -538,11 +535,7 @@ export const createHistoryMachine = (options: HistoryMachineOptions) => {
               return { target: result.target, context: result.context }
             }
 
-            const reported = reportDrop(context, "worker")
-
-            for (const intent of reported.intents) enq(emit, intent)
-
-            return { context: reported.context }
+            return { context: setWriterFault(context, "worker") }
           },
           Stop: ({ context }, enq) => {
             const stopped = stopFinalize(context)
@@ -566,13 +559,7 @@ export const createHistoryMachine = (options: HistoryMachineOptions) => {
       },
       appending: {
         on: {
-          Observe: ({ context, event }, enq) => {
-            const seen = observe(context, event)
-
-            for (const intent of seen.intents) enq(emit, intent)
-
-            return { context: seen.context }
-          },
+          Observe: ({ context, event }) => ({ context: observe(context, event).context }),
           Reply: ({ context, event }, enq) => {
             if (!guardAttempt(context, event)) return undefined
             const result = receiveStored(context, event)
@@ -635,13 +622,7 @@ export const createHistoryMachine = (options: HistoryMachineOptions) => {
       },
       backoff: {
         on: {
-          Observe: ({ context, event }, enq) => {
-            const seen = observe(context, event)
-
-            for (const intent of seen.intents) enq(emit, intent)
-
-            return { context: seen.context }
-          },
+          Observe: ({ context, event }) => ({ context: observe(context, event).context }),
           BackoffElapsed: ({ context, event }) => {
             if (event.attemptId !== context.attemptId) return undefined
 
@@ -650,33 +631,23 @@ export const createHistoryMachine = (options: HistoryMachineOptions) => {
             return { target: "starting", context }
           },
           Stop: ({ context }, enq) => {
-            const result = stopFinalize(context)
+            enq(emit, { type: "CancelTimer", attemptId: context.attemptId, timer: "backoff" })
 
-            for (const intent of result.intents) enq(emit, intent)
-
-            return { context: result.context }
+            return settle({ ...context, stopping: true }, "stopped")
           },
         },
       },
       stopped: {
         on: {
-          Failure: ({ context, event }, enq) => {
+          Failure: ({ context, event }) => {
             if (event.attemptId !== context.attemptId || !context.closeAcknowledged) return undefined
 
-            const reported = reportDrop(context, "worker")
-
-            for (const intent of reported.intents) enq(emit, intent)
-
-            return { context: reported.context }
+            return { context: setWriterFault(context, "worker") }
           },
-          Reply: ({ context, event }, enq) => {
+          Reply: ({ context, event }) => {
             if (event.attemptId !== context.attemptId || !context.closeAcknowledged) return undefined
 
-            const reported = reportDrop(context, "worker")
-
-            for (const intent of reported.intents) enq(emit, intent)
-
-            return { context: reported.context }
+            return { context: setWriterFault(context, "worker") }
           },
           Stop: ({ context }) => ({
             context: { ...context, stopping: true, settled: true, attemptLive: false, buffer: [], bufferBytes: 0 },
@@ -685,4 +656,17 @@ export const createHistoryMachine = (options: HistoryMachineOptions) => {
       },
     },
   })
+}
+
+type HistoryMachine = ReturnType<typeof createHistoryMachine>
+
+export const advanceHistory = (machine: HistoryMachine, current: SnapshotFrom<HistoryMachine>, event: HistoryEventPayload) => {
+  const [next, effects] = transition(machine, current, event)
+  const diagnostics = next.context.diagnostics
+
+  return {
+    next,
+    intents: intentsOf(effects),
+    report: current.context.diagnostics === diagnostics ? undefined : diagnostics,
+  }
 }
