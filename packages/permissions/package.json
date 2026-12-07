@@ -50,7 +50,7 @@
   "scripts": {
     "prebuild": "npm run build --workspace=@jevvy/core && node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "build": "tsc -p tsconfig.build.json && node ../../scripts/build-permissions.mjs && vite build && node ../../scripts/copy-calibration-assets.mjs",
-    "prepack": "npm run build && node ../../scripts/package-readme.mjs prepare",
+    "prepack": "npm run build && node ../../scripts/package-readme.mjs prepare && exit 0",
     "postpack": "node ../../scripts/package-readme.mjs clean"
   },
   "dependencies": {
