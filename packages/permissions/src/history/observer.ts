@@ -12,20 +12,48 @@ import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
 import type * as Worker from "effect/workers/Worker"
 import * as WorkerError from "effect/workers/WorkerError"
-import { initialTransition, transition } from "xstate"
-import { eventBytes, projectHistory, type HistoryObservation, type HistoryObserver, type HistoryProblem } from "../history.ts"
+import { initialTransition } from "xstate"
+import { eventBytes, projectHistory, type HistoryObservation, type HistoryObserver } from "../history.ts"
 import {
-  createHistoryMachine, intentsOf, type HistoryEventPayload, type HistoryInput, type HistoryIntent, type HistoryTimer,
+  advanceHistory, createHistoryMachine, intentsOf, type HistoryDiagnostics, type HistoryEventPayload, type HistoryInput, type HistoryIntent, type HistoryLifetime, type HistoryTimer,
 } from "./history-machine.ts"
 import { HistoryReply } from "./history-protocol.ts"
 import type { HistoryCommand } from "./history-protocol.ts"
 import { HistoryWorkers } from "./history-transport.ts"
 
-export const historyProblemMessage = (kind: HistoryProblem): string => kind === "unsupported-platform"
-  ? "Jevvy Permissions history is unavailable on Windows because user-only ACLs cannot be verified. Set metrics.enabled to false to dismiss this diagnostic. Permission reviews are unchanged."
-  : `Jevvy Permissions history is incomplete (${kind}). Check the private global metrics directory ownership, permissions, free space and schema. Reload after correcting setup; storage failures retry after 30 seconds. Set metrics.enabled to false to disable history. Permission reviews are unchanged.`
+const writerAdvice: Record<NonNullable<HistoryDiagnostics["writer"]>, string> = {
+  "unsafe-path": "Check ownership and permissions on the private global metrics directory and its files.",
+  "unsupported-schema": "Check that the metrics directory and database use the supported history format.",
+  busy: "Check for storage contention in the private global metrics directory.",
+  oversized: "The history worker rejected a batch that exceeded its storage limits.",
+  storage: "Check free space and access to the private global metrics directory.",
+  worker: "The history worker could not complete its work.",
+}
 
-class HistoryDiagnosticError extends Schema.TaggedError<HistoryDiagnosticError>()("HistoryDiagnosticError", {}) {}
+const lossAdvice: Record<HistoryDiagnostics["losses"][number], string> = {
+  overflow: "The history queue filled.",
+  oversized: "Some observations did not fit the history record limits.",
+  projection: "Some observations could not be prepared for storage.",
+  undrained: "Some queued observations were discarded when the writer stopped.",
+}
+
+const historyProblemMessage = ({ writer, losses }: HistoryDiagnostics, lifetime: HistoryLifetime): string | undefined => {
+  const messages: string[] = []
+
+  if (writer !== undefined) {
+    messages.push(`Jevvy Permissions history writer reported a problem (${writer}). ${writerAdvice[writer]}`)
+
+    if (lifetime === "host") messages.push("OpenCode waits 30 seconds before retrying a failed writer. A confirmed write clears this warning.")
+  }
+
+  if (losses.length > 0) {
+    messages.push(`Jevvy Permissions history is incomplete (${losses.join(", ")}). ${losses.map((loss) => lossAdvice[loss]).join(" ")}`)
+  }
+
+  if (messages.length === 0) return undefined
+
+  return [...messages, "Set metrics.enabled to false to disable history. Permission reviews are unchanged."].join(" ")
+}
 
 class HistoryProjectionError extends Schema.TaggedError<HistoryProjectionError>()("HistoryProjectionError", {}) {}
 
@@ -77,19 +105,20 @@ export const createHistoryObserver = Effect.fn("ReviewHistory.createObserver")(f
   readonly enabled: boolean
   readonly configPath: string
   readonly report: (problem: string | undefined) => void
-  readonly lifetime: "invocation" | "host"
+  readonly lifetime: HistoryLifetime
 }) {
   if (!options.enabled) return undefined
 
-  const report = Effect.fn("ReviewHistory.report")(function*(problem: HistoryProblem | undefined) {
-    yield* Effect.try({
-      try: () => options.report(problem === undefined ? undefined : historyProblemMessage(problem)),
-      catch: () => new HistoryDiagnosticError(),
-    }).pipe(Effect.ignore)
-  })
+  const report = (message: string | undefined) => {
+    try {
+      options.report(message)
+    } catch {
+      return
+    }
+  }
 
   if (process.platform === "win32") {
-    yield* report("unsupported-platform")
+    report("Jevvy Permissions history is unavailable on Windows because user-only ACLs cannot be verified. Set metrics.enabled to false to dismiss this diagnostic. Permission reviews are unchanged.")
 
     return undefined
   }
@@ -100,7 +129,7 @@ export const createHistoryObserver = Effect.fn("ReviewHistory.createObserver")(f
   const machine = createHistoryMachine({ lifetime: options.lifetime })
   const input: HistoryInput = { lifetime: options.lifetime, maxAttempts: Number.MAX_SAFE_INTEGER }
   const [initial, initialEffects] = initialTransition(machine, input)
-  const snapshot = yield* Ref.make(initial)
+  let snapshot = initial
   const settled = yield* Deferred.make<void>()
   const timers = yield* Ref.make(new Map<string, Fiber.Fiber<void>>())
   const attempts = yield* Ref.make(new Map<number, AttemptHandle>())
@@ -185,7 +214,7 @@ export const createHistoryObserver = Effect.fn("ReviewHistory.createObserver")(f
   })
 
   const runAttempt = Effect.fn("ReviewHistory.runAttempt")(function*(attemptId: number, handle: AttemptHandle) {
-    const worker = yield* workers.open(options.configPath, dispatch({ type: "TerminationFailed" }), () => {
+    const worker = yield* workers.open(options.configPath, dispatch({ type: "TerminationFailed", attemptId }), () => {
       if (!handle.retiring) Queue.offerUnsafe(faults, attemptId)
     })
 
@@ -296,25 +325,20 @@ export const createHistoryObserver = Effect.fn("ReviewHistory.createObserver")(f
         yield* cancelTimersFor(intent.attemptId)
 
         return
-      case "Report":
-        return
     }
   })
 
   dispatch = Effect.fn("ReviewHistory.dispatch")(function*(event: HistoryEventPayload) {
-    const result = yield* Ref.modify(snapshot, (current) => {
-      const [next, effects] = transition(machine, current, event)
+    const result = yield* Effect.sync(() => {
+      const next = advanceHistory(machine, snapshot, event)
+      snapshot = next.next
 
-      return [{ next, intents: intentsOf(effects) }, next] as const
+      if (next.report !== undefined) report(historyProblemMessage(next.report, options.lifetime))
+
+      return next
     })
 
-    for (const intent of result.intents) {
-      if (intent.type === "Report") yield* report(intent.problem)
-    }
-
-    for (const intent of result.intents) {
-      if (intent.type !== "Report") yield* handleIntent(intent)
-    }
+    for (const intent of result.intents) yield* handleIntent(intent)
 
     if (result.next.context.settled) yield* Deferred.succeed(settled, undefined)
   })
@@ -325,13 +349,7 @@ export const createHistoryObserver = Effect.fn("ReviewHistory.createObserver")(f
     Effect.forkIn(workerScope),
   )
 
-  for (const intent of intentsOf(initialEffects)) {
-    if (intent.type === "Report") yield* report(intent.problem)
-  }
-
-  for (const intent of intentsOf(initialEffects)) {
-    if (intent.type !== "Report") yield* handleIntent(intent)
-  }
+  for (const intent of intentsOf(initialEffects)) yield* handleIntent(intent)
 
   yield* Effect.addFinalizer(() => Effect.gen(function*() {
     const deadline = yield* Effect.sleep("500 millis").pipe(Effect.as("timeout" as const), Effect.forkChild)
@@ -345,8 +363,7 @@ export const createHistoryObserver = Effect.fn("ReviewHistory.createObserver")(f
     yield* Fiber.interrupt(deadline)
 
     if (first === "timeout") {
-      const current = yield* Ref.get(snapshot)
-      yield* dispatch({ type: "FinalizeTimeout", attemptId: current.context.attemptId })
+      yield* dispatch({ type: "FinalizeTimeout", attemptId: snapshot.context.attemptId })
       yield* Deferred.await(settled).pipe(Effect.timeoutOption("500 millis"))
     }
 
@@ -355,9 +372,7 @@ export const createHistoryObserver = Effect.fn("ReviewHistory.createObserver")(f
     for (const fiber of currentTimers.values()) yield* Fiber.interrupt(fiber)
     yield* Ref.set(timers, new Map())
 
-    const current = yield* Ref.get(snapshot)
-
-    if (current.context.closeAcknowledged) {
+    if (snapshot.context.closeAcknowledged) {
       for (const handle of (yield* Ref.get(attempts)).values()) {
         yield* Deferred.await(handle.finished).pipe(Effect.timeoutOption(EXIT_GRACE))
       }
@@ -371,9 +386,7 @@ export const createHistoryObserver = Effect.fn("ReviewHistory.createObserver")(f
   }))
 
   const observe = Effect.fn("ReviewHistory.observe")(function*(input: HistoryObservation) {
-    const current = yield* Ref.get(snapshot)
-
-    if (current.context.stopping || current.context.settled) return
+    if (snapshot.context.stopping || snapshot.context.settled) return
 
     const projected = yield* Effect.try({
       try: () => projectHistory(input, randomUUID()),
