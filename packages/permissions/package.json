@@ -58,7 +58,7 @@
     "@effect/platform-node-shared": "4.1.0",
     "@effect/sql-sqlite-bun": "4.1.0",
     "@effect/sql-sqlite-node": "4.1.0",
-    "@opencode/plugin": "2.4.3",
+    "@opencode/plugin": "2.4.5",
     "effect": "4.1.0",
     "jsonc-parser": "^3.3.1",
     "proper-lockfile": "4.1.2",

@@ -10,7 +10,7 @@ These are maintainer tools. They are not part of the published package or normal
 - `ffmpeg` on `PATH`.
 - Python 3 with Pillow and pyte.
 - JetBrains Mono Regular. Set `DEMO_FONT` if it is not at `/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf`.
-- OpenCode 2.2.0 for the OpenCode demo.
+- OpenCode 2.4.5 for the OpenCode demo.
 - Claude Code 2.1.296 for the Claude Code demo.
 
 Install the recorder dependencies and Python packages:

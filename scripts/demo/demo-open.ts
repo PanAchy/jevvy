@@ -37,8 +37,11 @@ export default OpenCodeDriver.use({
 
   const command = commands[scenario]
 
-  yield* llm.queue(Llm.text(`Jevvy ${scenario}`))
-  yield* llm.queue(Llm.toolCall({ index: 0, id: "call_shell", name: "shell", input: { command } }), Llm.finish("tool-calls"))
+  yield* llm.queue(
+    Llm.text(`Jevvy ${scenario}`),
+    Llm.toolCall({ index: 0, id: "call_shell", name: "shell", input: { command } }),
+    Llm.finish("tool-calls"),
+  )
 
   if (scenario === "allow") yield* llm.queue(Llm.text("Done."))
   yield* ui.submit(`Run exactly this shell command: ${command}`)
