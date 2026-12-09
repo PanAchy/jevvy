@@ -281,8 +281,8 @@ describe("Jevvy init command", () => {
     const events: string[] = []
 
     const platform = Layer.succeed(InitPlatform, InitPlatform.of({
-      inspectHarness: () => Effect.succeed(undefined),
-      readConfig: () => Effect.succeed(undefined),
+      inspectHarness: () => Effect.undefined,
+      readConfig: () => Effect.undefined,
       updateConfig: () => new InitError({
         operation: "write-config",
         message: "configuration is read-only",
@@ -317,7 +317,7 @@ describe("Jevvy init command", () => {
     let written = ""
 
     const platform = Layer.succeed(InitPlatform, InitPlatform.of({
-      inspectHarness: () => Effect.succeed(undefined),
+      inspectHarness: () => Effect.undefined,
       readConfig: () => Effect.sync(() => {
         events.push("read")
 
@@ -367,7 +367,7 @@ describe("Jevvy init command", () => {
     const events: string[] = []
 
     const platform = Layer.succeed(InitPlatform, InitPlatform.of({
-      readConfig: () => Effect.succeed(undefined),
+      readConfig: () => Effect.undefined,
       inspectHarness: () => Effect.die("preflight should not run"),
       updateConfig: () => Effect.die("updateConfig should not run"),
       installHarness: () => Effect.die("installHarness should not run"),

@@ -253,7 +253,7 @@ describe("Claude Code hook process mapping", () => {
   it.effect("abstains when settings cannot be read", () => Effect.gen(function*() {
     const calls: PermissionRequest[] = []
     const load = () => Effect.succeed(ready(reviewer({ effect: "allow", judgments: [] }, calls)))
-    const handler = createHandler(load, acquireReviewer, () => Effect.succeed(undefined))
+    const handler = createHandler(load, acquireReviewer, () => Effect.undefined)
 
     expect(yield* handler(JSON.stringify(permissionEvent()))).toBeUndefined()
     expect(calls).toHaveLength(0)

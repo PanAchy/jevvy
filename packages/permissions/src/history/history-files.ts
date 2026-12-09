@@ -28,7 +28,7 @@ const privateJournalSnapshot = (info: Stats): boolean =>
 
 export const createHistoryFiles = (files: HistoryNative, platform = process.platform) => {
   const inspect = Effect.fn("ReviewHistory.inspectFile")(function*(path: string, maximum: number) {
-    const info = yield* files.lstat(path).pipe(Effect.catchIf((error) => error.kind === "missing", () => Effect.succeed(undefined)))
+    const info = yield* files.lstat(path).pipe(Effect.catchIf((error) => error.kind === "missing", () => Effect.undefined))
 
     if (info !== undefined && !privateFile(info, maximum)) return yield* new HistoryStorageError({ kind: "unsafe-path" })
 
@@ -36,7 +36,7 @@ export const createHistoryFiles = (files: HistoryNative, platform = process.plat
   })
 
   const inspectJournalSnapshot = Effect.fn("ReviewHistory.inspectJournalSnapshot")(function*(path: string) {
-    const info = yield* files.lstat(path).pipe(Effect.catchIf((error) => error.kind === "missing", () => Effect.succeed(undefined)))
+    const info = yield* files.lstat(path).pipe(Effect.catchIf((error) => error.kind === "missing", () => Effect.undefined))
 
     if (info !== undefined && !privateJournalSnapshot(info)) return yield* new HistoryStorageError({ kind: "unsafe-path" })
 
@@ -67,7 +67,7 @@ export const createHistoryFiles = (files: HistoryNative, platform = process.plat
 
     if (info === undefined) return
 
-    const acquire = files.open(path, false).pipe(Effect.catchIf((error) => error.kind === "missing", () => Effect.succeed(undefined)))
+    const acquire = files.open(path, false).pipe(Effect.catchIf((error) => error.kind === "missing", () => Effect.undefined))
     yield* Effect.acquireUseRelease(acquire, (file) => Effect.gen(function*() {
       if (file === undefined) return
       const opened = yield* file.stat
@@ -181,7 +181,7 @@ export const createHistoryFiles = (files: HistoryNative, platform = process.plat
 
   const preflightHistoryStore = Effect.fn("ReviewHistory.preflightPath")(function*(configPath: string) {
     const root = yield* resolveHistoryRoot(configPath)
-    const info = yield* files.lstat(root).pipe(Effect.catchIf((error) => error.kind === "missing", () => Effect.succeed(undefined)))
+    const info = yield* files.lstat(root).pipe(Effect.catchIf((error) => error.kind === "missing", () => Effect.undefined))
 
     if (info === undefined) return
 
@@ -205,7 +205,7 @@ export const createHistoryFiles = (files: HistoryNative, platform = process.plat
     if (entries.includes("history.sqlite-journal") && !entries.includes("history.sqlite")) return yield* new HistoryStorageError({ kind: "unsupported-schema" })
     const filename = join(root, "history.sqlite")
 
-    const create = files.open(filename, true).pipe(Effect.catchIf((error) => error.kind === "exists", () => Effect.succeed(undefined)))
+    const create = files.open(filename, true).pipe(Effect.catchIf((error) => error.kind === "exists", () => Effect.undefined))
     yield* Effect.acquireUseRelease(create, () => Effect.void, (file) => file === undefined ? Effect.void : file.close)
 
     const info = yield* inspect(filename, HISTORY_DATABASE_BYTES)

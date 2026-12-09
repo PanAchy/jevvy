@@ -300,7 +300,7 @@ describe("Jevvy initializer", () => {
     const events: string[] = []
 
     const layer = Layer.succeed(InitPlatform, InitPlatform.of({
-      inspectHarness: () => Effect.succeed(undefined),
+      inspectHarness: () => Effect.undefined,
       readConfig: () => Effect.sync(() => {
         events.push("read")
 
@@ -409,8 +409,8 @@ describe("Jevvy initializer", () => {
     const events: string[] = []
 
     const layer = Layer.succeed(InitPlatform, InitPlatform.of({
-      inspectHarness: () => Effect.succeed(undefined),
-      readConfig: () => Effect.succeed(undefined),
+      inspectHarness: () => Effect.undefined,
+      readConfig: () => Effect.undefined,
       updateConfig: (_path, edit) => Effect.gen(function*() {
         const content = yield* edit(undefined)
         events.push(`write:${parse(content).provider}`)

@@ -195,7 +195,7 @@ export const createPermissionReviewer = Effect.fn("PermissionReviewer.create")(f
       })),
       Effect.mapError(unavailable),
       Effect.tapError((error) => error.failure === undefined
-        ? Effect.succeed(undefined)
+        ? Effect.undefined
         : recordProviderCooldown(error.failure)),
     )
   })
