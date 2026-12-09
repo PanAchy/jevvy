@@ -24,7 +24,7 @@ import {
   missingOpenCodeCredentialMessage,
 } from "./setup.ts"
 
-class PluginSetupError extends Schema.TaggedError<PluginSetupError>()("PluginSetupError", { message: Schema.String }) {}
+class PluginSetupError extends Schema.TaggedError<PluginSetupError, { readonly brand: unique symbol }>()("PluginSetupError", { message: Schema.String }) {}
 
 export default Plugin.define({
   id: "jevvy.permissions",

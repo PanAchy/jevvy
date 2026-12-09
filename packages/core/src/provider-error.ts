@@ -29,7 +29,7 @@ export const JevProviderFailure = Schema.Struct(ProviderFailureFields)
 
 export type JevProviderFailure = typeof JevProviderFailure.Type
 
-export class JevProviderError extends Schema.TaggedError<JevProviderError>()("JevProviderError", {
+export class JevProviderError extends Schema.TaggedError<JevProviderError, { readonly brand: unique symbol }>()("JevProviderError", {
   ...ProviderFailureFields,
   cause: Schema.optional(Schema.Defect()),
 }) {}

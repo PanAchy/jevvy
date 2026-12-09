@@ -55,7 +55,7 @@ const historyProblemMessage = ({ writer, losses }: HistoryDiagnostics, lifetime:
   return [...messages, "Set metrics.enabled to false to disable history. Permission reviews are unchanged."].join(" ")
 }
 
-class HistoryProjectionError extends Schema.TaggedError<HistoryProjectionError>()("HistoryProjectionError", {}) {}
+class HistoryProjectionError extends Schema.TaggedError<HistoryProjectionError, { readonly brand: unique symbol }>()("HistoryProjectionError", {}) {}
 
 interface AttemptHandle {
   readonly worker: Deferred.Deferred<Worker.Worker<unknown, HistoryCommand>>

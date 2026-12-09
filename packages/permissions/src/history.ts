@@ -186,4 +186,4 @@ export const HistoryProblem = Schema.Literals(["unsupported-platform", "unsafe-p
 
 export type HistoryProblem = typeof HistoryProblem.Type
 
-export class HistoryStorageError extends Schema.TaggedError<HistoryStorageError>()("HistoryStorageError", { kind: HistoryProblem }) {}
+export class HistoryStorageError extends Schema.TaggedError<HistoryStorageError, { readonly brand: unique symbol }>()("HistoryStorageError", { kind: HistoryProblem }) {}

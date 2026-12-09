@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import lockfile from "proper-lockfile"
 
-export class ConfigLeaseError extends Schema.TaggedError<ConfigLeaseError>()("ConfigLeaseError", {
+export class ConfigLeaseError extends Schema.TaggedError<ConfigLeaseError, { readonly brand: unique symbol }>()("ConfigLeaseError", {
   operation: Schema.Literals(["busy", "write"]),
 }) {}
 

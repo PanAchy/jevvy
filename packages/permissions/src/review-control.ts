@@ -26,7 +26,7 @@ const ControlDocument = Schema.Struct({
   })),
 })
 
-export class ReviewControlError extends Schema.TaggedError<ReviewControlError>()("ReviewControlError", {
+export class ReviewControlError extends Schema.TaggedError<ReviewControlError, { readonly brand: unique symbol }>()("ReviewControlError", {
   operation: Schema.Literals(["read", "parse", "busy", "write"]),
 }) {}
 

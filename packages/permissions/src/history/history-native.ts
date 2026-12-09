@@ -4,7 +4,7 @@ import { lstat, mkdir, open, opendir } from "node:fs/promises"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 
-export class HistoryNativeError extends Schema.TaggedError<HistoryNativeError>()("HistoryNativeError", {
+export class HistoryNativeError extends Schema.TaggedError<HistoryNativeError, { readonly brand: unique symbol }>()("HistoryNativeError", {
   kind: Schema.Literals(["missing", "exists", "storage"]),
 }) {}
 

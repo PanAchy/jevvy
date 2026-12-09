@@ -20,7 +20,7 @@ import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { windowsHostFixture } from "./init-smoke-fixture.ts"
 
-export class SetupSmokeError extends Schema.TaggedError<SetupSmokeError>()("SetupSmokeError", { message: Schema.String }) {}
+export class SetupSmokeError extends Schema.TaggedError<SetupSmokeError, { readonly brand: unique symbol }>()("SetupSmokeError", { message: Schema.String }) {}
 
 const ensure = (condition: boolean, message: string) => condition ? Effect.void : Effect.fail(new SetupSmokeError({ message }))
 

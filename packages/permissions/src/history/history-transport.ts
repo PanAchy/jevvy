@@ -11,7 +11,7 @@ import * as Worker from "effect/workers/Worker"
 import * as WorkerError from "effect/workers/WorkerError"
 import type { HistoryCommand } from "./history-protocol.ts"
 
-export class HistoryTerminationError extends Schema.TaggedError<HistoryTerminationError>()("HistoryTerminationError", {}) {}
+export class HistoryTerminationError extends Schema.TaggedError<HistoryTerminationError, { readonly brand: unique symbol }>()("HistoryTerminationError", {}) {}
 
 export const terminateHistoryWorker = Effect.fn("ReviewHistory.terminateWorker")((worker: Pick<NativeWorker, "terminate">) => Effect.tryPromise({
   try: () => worker.terminate(),

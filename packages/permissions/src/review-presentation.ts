@@ -7,7 +7,7 @@ export interface ReviewStatus {
   readonly problem?: string
 }
 
-export class ReviewPresentationError extends Schema.TaggedError<ReviewPresentationError>()("ReviewPresentationError", {
+export class ReviewPresentationError extends Schema.TaggedError<ReviewPresentationError, { readonly brand: unique symbol }>()("ReviewPresentationError", {
   message: Schema.String,
 }) {}
 

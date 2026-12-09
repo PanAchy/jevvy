@@ -65,12 +65,12 @@ const cooldownMs = (failure: JevProviderFailure): number | undefined => {
   return undefined
 }
 
-class JudgmentUnavailable extends Schema.TaggedError<JudgmentUnavailable>()("JudgmentUnavailable", {
+class JudgmentUnavailable extends Schema.TaggedError<JudgmentUnavailable, { readonly brand: unique symbol }>()("JudgmentUnavailable", {
   message: Schema.String,
   failure: Schema.optional(JevProviderFailureSchema),
 }) {}
 
-export class ReviewerConfigurationError extends Schema.TaggedError<ReviewerConfigurationError>()(
+export class ReviewerConfigurationError extends Schema.TaggedError<ReviewerConfigurationError, { readonly brand: unique symbol }>()(
   "ReviewerConfigurationError",
   { message: Schema.String },
 ) {}
