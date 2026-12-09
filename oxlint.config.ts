@@ -1,8 +1,8 @@
 import type { LintConfig } from "oxlint/config"
-import { recommended } from "@effect/tsgo/oxlint-presets"
+import { effectNative, recommended } from "@effect/tsgo/oxlint-presets"
 
 const config: LintConfig = {
-  extends: [recommended],
+  extends: [recommended, effectNative],
   ignorePatterns: [
     ".agent/**",
     ".agents/**",
