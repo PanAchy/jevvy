@@ -18,6 +18,7 @@ const config: LintConfig = {
   ],
   rules: {
     "effecttsgo/effect-succeed-with-undefined": "error",
+    "effecttsgo/multiple-effect-provide": "error",
     "eslint/no-control-regex": "error",
     "typescript/no-base-to-string": "error",
     "typescript/no-unsafe-unary-minus": "error",

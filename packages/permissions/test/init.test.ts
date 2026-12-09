@@ -490,5 +490,5 @@ describe("Jevvy initializer", () => {
 
     yield* platform.updateConfig(path, () => Effect.succeed("{\"apiKey\":\"secret\"}\n"))
     expect((yield* fs.stat(path)).mode & 0o777).toBe(0o600)
-  }).pipe(Effect.provide(InitPlatform.layer), Effect.provide(NodeServices.layer)))
+  }).pipe(Effect.provide(Layer.provideMerge(InitPlatform.layer, NodeServices.layer))))
 })
