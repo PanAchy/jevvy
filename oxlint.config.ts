@@ -17,6 +17,7 @@ const config: LintConfig = {
     ".windsurf/**",
   ],
   rules: {
+    "effecttsgo/effect-succeed-with-undefined": "error",
     "effecttsgo/experimental-api-usage": "off",
     "effecttsgo/unstable-api-usage": "off",
   },

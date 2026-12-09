@@ -152,7 +152,7 @@ export const createClaudeHookHandler = <C, E, R, ReviewerE, ReviewerR, AsksR>(
 
       const observer = event.hook_event_name === "PermissionRequest" && historyConfig?.enabled === true && loadHistory !== undefined
         ? yield* Effect.suspend(() => loadHistory(historyConfig)).pipe(
-          Effect.catchCauseIf((cause) => !Cause.hasInterrupts(cause), () => Effect.succeed(undefined)),
+          Effect.catchCauseIf((cause) => !Cause.hasInterrupts(cause), () => Effect.undefined),
         )
         : undefined
 

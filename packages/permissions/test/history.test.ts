@@ -127,7 +127,7 @@ describe("history at the OpenCode boundary", () => {
 
   it.effect.each([false, true])("omits uncertain capture and OFF inspection %s", (enabled) => Effect.gen(function*() {
     const observe = vi.fn(() => Effect.void)
-    const inspect = vi.fn(() => Effect.succeed(undefined))
+    const inspect = vi.fn(() => Effect.undefined)
     yield* createEvaluate({ review: () => Effect.succeed({ effect: "allow", judgments: [] }) }, { control: { read: () => Effect.succeed({ enabled }) }, inspect, history: { provider: "custom", observer: { observe } } })(hostEvent())
     expect(observe).not.toHaveBeenCalled()
     expect(inspect).toHaveBeenCalledTimes(enabled ? 1 : 0)

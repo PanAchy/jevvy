@@ -14,7 +14,7 @@ export const createConfigFile = Effect.fn("ConfigFile.create")(function*(path: s
 
   const read = Effect.fn("ConfigFile.read")(function*() {
     return yield* fs.readFileString(path).pipe(
-      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
       Effect.mapError(() => new ConfigFileError({ operation: "read" })),
     )
   })

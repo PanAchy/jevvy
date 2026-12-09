@@ -22,6 +22,6 @@ export const checkClaudeHistorySetup = Effect.fn("ClaudeCode.checkHistorySetup")
     Effect.match({ onFailure: historySetupMessage, onSuccess: () => undefined }),
     Effect.timeoutOption("500 millis"),
     Effect.map(Option.getOrUndefined),
-    Effect.catchCauseIf((cause) => !Cause.hasInterrupts(cause), () => Effect.succeed(undefined)),
+    Effect.catchCauseIf((cause) => !Cause.hasInterrupts(cause), () => Effect.undefined),
   )
 })

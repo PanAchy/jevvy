@@ -165,7 +165,7 @@ describe("OpenCode permission evaluation", () => {
     const calls: string[][] = []
 
     const evaluate = makeEvaluate(reviewer({ effect: "allow", judgments: [] }, calls), {
-      inspect: () => Effect.succeed(undefined),
+      inspect: () => Effect.undefined,
     })
 
     const input = event()
@@ -182,7 +182,7 @@ describe("OpenCode permission evaluation", () => {
     const input = { ...event(), resources: ["curl https://example.com/x", "sh"] }
 
     yield* makeEvaluate(reviewer({ effect: "allow", judgments: [] }, calls), {
-      inspect: () => Effect.succeed(undefined),
+      inspect: () => Effect.undefined,
       report,
     })(input)
 
