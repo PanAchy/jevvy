@@ -8,6 +8,7 @@ const limits = {
   "AGENTS.md": 65_536,
   "schema.sql": 65_536,
   "event.schema.json": 65_536,
+  "history.lock": 64,
 }
 
 export const prepareHistoryTrace = (directory, enabled = process.env.JEVVY_SMOKE_TRACE === "1") => {

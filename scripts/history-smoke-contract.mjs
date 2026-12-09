@@ -61,7 +61,7 @@ export const inspectHistory = (metrics, codec) => {
     privatePath(metrics, true)
 
     for (const name of readdirSync(metrics)) {
-      assert.ok(["history.sqlite", "history.sqlite-journal", ...Object.keys(codec.historyMetadata)].includes(name), `Unknown history file: ${name}`)
+      assert.ok(["history.sqlite", "history.sqlite-journal", "history.lock", ...Object.keys(codec.historyMetadata)].includes(name), `Unknown history file: ${name}`)
       privatePath(join(metrics, name), false)
     }
 
