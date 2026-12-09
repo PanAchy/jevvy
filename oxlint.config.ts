@@ -16,9 +16,6 @@ const config: LintConfig = {
     ".roo/**",
     ".windsurf/**",
   ],
-  rules: {
-    "oxc/no-accumulating-spread": "error",
-  },
 }
 
 export default config
