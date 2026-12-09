@@ -31,6 +31,7 @@ const config: LintConfig = {
     "effecttsgo/map-some-to-as-some": "error",
     "effecttsgo/multiple-effect-provide": "error",
     "effecttsgo/prefer-typed-schema-decoder": "error",
+    "effecttsgo/promise-all-in-effect": "error",
     "effecttsgo/promise-race-in-effect": "error",
     "effecttsgo/schema-class-missing-brand": "error",
     "effecttsgo/schema-number": "error",

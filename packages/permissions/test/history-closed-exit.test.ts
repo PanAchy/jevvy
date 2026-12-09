@@ -66,7 +66,7 @@ it.live.each(scenarios)("$name", ({ scenario, exitCode, kinds }) => Effect.gen(f
     return worker
   })))
 
-  const observed = yield* Effect.promise(() => Promise.all(exits))
+  const observed = yield* Effect.forEach(exits, (exit) => Effect.promise(() => exit), { concurrency: "unbounded" })
   const reported = reports.map((message) => message?.match(/\(([^)]+)\)/)?.[1])
 
   expect(observed).toEqual([exitCode])
