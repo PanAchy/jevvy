@@ -42,11 +42,22 @@ export const validateRequestedAnswers = (
   return Effect.succeed(result)
 }
 
+export type SystemOneAuthorization =
+  | { readonly _tag: "Bearer"; readonly token: string }
+  | { readonly _tag: "ApiKey"; readonly token: string }
+  | { readonly _tag: "None" }
+
+export const systemOneBearer = (token: string): SystemOneAuthorization => ({ _tag: "Bearer", token })
+
+export const systemOneApiKey = (token: string): SystemOneAuthorization => ({ _tag: "ApiKey", token })
+
+export const systemOneAnonymous = (): SystemOneAuthorization => ({ _tag: "None" })
+
 export interface SystemOneClientOptions {
   readonly provider: JevProvider
   readonly url: string
   readonly model: string
-  readonly headers: Readonly<Record<string, string>>
+  readonly authorization: SystemOneAuthorization
   readonly modelIdentity?: "model" | "routing.model"
 }
 
@@ -67,7 +78,16 @@ export const createSystemOneClient = (options: SystemOneClientOptions): JevClien
 
     const httpRequest = yield* HttpClientRequest.post(options.url).pipe(
       HttpClientRequest.acceptJson,
-      HttpClientRequest.setHeaders(options.headers),
+      (request) => {
+        switch (options.authorization._tag) {
+          case "Bearer":
+            return HttpClientRequest.bearerToken(request, options.authorization.token)
+          case "ApiKey":
+            return HttpClientRequest.setHeader(request, "api-key", options.authorization.token)
+          case "None":
+            return request
+        }
+      },
       HttpClientRequest.schemaBodyJson(SystemOneRequest)({
         model: options.model,
         state: request.state,

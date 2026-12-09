@@ -1,4 +1,4 @@
-import { createSystemOneClient } from "./system-one.ts"
+import { createSystemOneClient, systemOneBearer } from "./system-one.ts"
 import type { JevClient } from "./types.ts"
 
 export const DEFAULT_TYPESAFE_MODEL = "jev-1.13.0"
@@ -12,5 +12,5 @@ export const createTypeSafeClient = (
   provider: "typesafe",
   url: TYPESAFE_SYSTEMONE_URL,
   model,
-  headers: { authorization: `Bearer ${apiKey}` },
+  authorization: systemOneBearer(apiKey),
 })

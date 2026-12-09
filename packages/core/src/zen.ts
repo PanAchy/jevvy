@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { createSystemOneClient, parseSystemOneResponse } from "./system-one.ts"
+import { createSystemOneClient, parseSystemOneResponse, systemOneBearer } from "./system-one.ts"
 import type { JevClient, JevResult, NoulQuestion } from "./types.ts"
 
 export const ZEN_SYSTEMONE_URL = "https://opencode.ai/zen/v1/systemone"
@@ -28,5 +28,5 @@ export const createZenClient = (
   provider: "zen",
   url: ZEN_SYSTEMONE_URL,
   model,
-  headers: { Authorization: `Bearer ${apiKey}` },
+  authorization: systemOneBearer(apiKey),
 })

@@ -1,4 +1,4 @@
-import { createSystemOneClient } from "./system-one.ts"
+import { createSystemOneClient, systemOneApiKey } from "./system-one.ts"
 import type { JevClient } from "./types.ts"
 
 export const MICROSOFT_DECISION_MODEL = "microsoft-decision-1"
@@ -13,5 +13,5 @@ export const createMicrosoftClient = (options: MicrosoftClientOptions): JevClien
   provider: "microsoft",
   url: options.endpoint,
   model: options.model,
-  headers: { "api-key": options.apiKey },
+  authorization: systemOneApiKey(options.apiKey),
 })
