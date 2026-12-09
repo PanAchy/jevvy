@@ -1,6 +1,7 @@
 import type { Stats } from "node:fs"
 import * as Effect from "effect/Effect"
 import * as Path from "effect/Path"
+import * as Schema from "effect/Schema"
 import { HISTORY_DATABASE_BYTES, HistoryStorageError } from "../history.ts"
 import { historyMetadata } from "./metadata-values.ts"
 import { historyNative } from "./history-native.ts"
@@ -109,7 +110,7 @@ export const createHistoryFiles = (files: HistoryNative, platform = process.plat
     }), (file) => file.close)
   })
 
-  const storageError = Effect.mapError((error: HistoryStorageError | HistoryNativeError) => error instanceof HistoryStorageError ? error : new HistoryStorageError({ kind: "storage" }))
+  const storageError = Effect.mapError((error: HistoryStorageError | HistoryNativeError) => Schema.is(HistoryStorageError)(error) ? error : new HistoryStorageError({ kind: "storage" }))
 
   const verifyHistoryPath = Effect.fn("ReviewHistory.verifyPath")(function*(path: VerifiedHistoryPath) {
     const info = yield* inspect(path.filename, HISTORY_DATABASE_BYTES)

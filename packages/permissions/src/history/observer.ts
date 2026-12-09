@@ -94,7 +94,7 @@ const timerEvent = (timer: HistoryTimer, attemptId: number): HistoryEventPayload
 const ExitCause = Schema.Struct({ exitCode: Schema.Finite })
 
 const exitCodeOf = (error: WorkerError.WorkerError): number | undefined => {
-  if (!(error.reason instanceof WorkerError.WorkerReceiveError)) return undefined
+  if (!Schema.is(WorkerError.WorkerReceiveError)(error.reason)) return undefined
 
   const decoded = Schema.decodeUnknownResult(ExitCause)(error.reason.cause)
 

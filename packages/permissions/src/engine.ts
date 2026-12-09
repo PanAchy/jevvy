@@ -118,7 +118,7 @@ const validateQuestions = (questions: ApprovalQuestions): Effect.Effect<void, Re
 const cacheKey = (action: string, resource: string): string => `${action.length}:${action}${resource}`
 
 const unavailable = (error: Error): JudgmentUnavailable => {
-  if (error instanceof JudgmentUnavailable) return error
+  if (Schema.is(JudgmentUnavailable)(error)) return error
 
   if (isJevProviderError(error)) {
     return new JudgmentUnavailable({ message: error.message, failure: providerFailureOf(error) })

@@ -70,7 +70,7 @@ const program = Effect.fn("ReviewHistory.worker")(function*(sqlite: (filename: s
         yield* Effect.raceFirst(processCommand().pipe(Effect.repeat({ while: (more) => more })), Effect.raceFirst(Deferred.await(failed), Fiber.join(receiver)))
 
         return yield* Ref.get(sequence)
-      }).pipe(Effect.provide(sqlite(path.filename)), Effect.mapError((error) => error instanceof HistoryStorageError ? error : new HistoryStorageError({ kind: "storage" })))
+      }).pipe(Effect.provide(sqlite(path.filename)), Effect.mapError((error) => Schema.is(HistoryStorageError)(error) ? error : new HistoryStorageError({ kind: "storage" })))
     }))
 
     yield* runner.send(0, HistoryReply.cases.Closed.make({ sequence }))
@@ -80,7 +80,7 @@ const program = Effect.fn("ReviewHistory.worker")(function*(sqlite: (filename: s
     Effect.catchCauseIf((cause) => !Cause.hasInterrupts(cause), (cause) => {
       const error = Cause.findError(cause)
 
-      return runner.send(0, HistoryReply.cases.Failed.make({ kind: Result.isSuccess(error) && error.success instanceof HistoryStorageError ? error.success.kind : "worker" }))
+      return runner.send(0, HistoryReply.cases.Failed.make({ kind: Result.isSuccess(error) && Schema.is(HistoryStorageError)(error.success) ? error.success.kind : "worker" }))
     }),
   )
 })

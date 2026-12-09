@@ -135,7 +135,7 @@ const readDocument = Effect.fn("JevvyConfig.readDocument")(function*(path: strin
 
   const raw = yield* fs.readFileString(path).pipe(
     Effect.catchReason("PlatformError", "NotFound", () => new ConfigMissing()),
-    Effect.mapError((error) => error instanceof ConfigMissing ? error : new JevvyConfigError({ reason: "read" })),
+    Effect.mapError((error) => Schema.is(ConfigMissing)(error) ? error : new JevvyConfigError({ reason: "read" })),
   )
 
   const parseErrors: ParseError[] = []
