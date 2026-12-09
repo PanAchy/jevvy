@@ -32,7 +32,11 @@ describe("custom System One client", () => {
     const [url, init] = transport.mock.calls[0] ?? []
     const headers = new Headers(init?.headers)
 
-    expect(String(url)).toBe("https://api.aimlapi.com/v1/decisions")
+    const requestUrl = typeof url === "string" ? url : url instanceof URL ? url.href : url instanceof Request ? url.url : undefined
+
+    if (requestUrl === undefined) throw new Error("expected a request url")
+
+    expect(requestUrl).toBe("https://api.aimlapi.com/v1/decisions")
     expect(headers.get("authorization")).toBe("Bearer secret")
 
     const body = init?.body

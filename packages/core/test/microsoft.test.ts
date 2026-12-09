@@ -35,7 +35,11 @@ describe("Microsoft Decision System One client", () => {
 
     const [url, init] = transport.mock.calls[0] ?? []
 
-    expect(String(url)).toBe(options.endpoint)
+    const requestUrl = typeof url === "string" ? url : url instanceof URL ? url.href : url instanceof Request ? url.url : undefined
+
+    if (requestUrl === undefined) throw new Error("expected a request url")
+
+    expect(requestUrl).toBe(options.endpoint)
 
     const headers = new Headers(init?.headers)
 

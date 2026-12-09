@@ -18,6 +18,11 @@ const config: LintConfig = {
   ],
   rules: {
     "effecttsgo/effect-succeed-with-undefined": "error",
+    "eslint/no-control-regex": "error",
+    "typescript/no-base-to-string": "error",
+    "typescript/no-unsafe-unary-minus": "error",
+    "typescript/restrict-template-expressions": "error",
+    "unicorn/no-useless-spread": "error",
     "effecttsgo/global-error-in-effect-failure": "error",
     "effecttsgo/map-some-to-as-some": "error",
     "effecttsgo/prefer-typed-schema-decoder": "error",

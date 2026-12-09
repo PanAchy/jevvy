@@ -33,7 +33,11 @@ describe("Laya System One client", () => {
 
     const [url, init] = transport.mock.calls[0] ?? []
 
-    expect(String(url)).toBe(DEFAULT_LAYA_ENDPOINT)
+    const requestUrl = typeof url === "string" ? url : url instanceof URL ? url.href : url instanceof Request ? url.url : undefined
+
+    if (requestUrl === undefined) throw new Error("expected a request url")
+
+    expect(requestUrl).toBe(DEFAULT_LAYA_ENDPOINT)
     expect(new Headers(init?.headers).has("authorization")).toBe(false)
 
     if (!(init?.body instanceof Uint8Array)) return
@@ -59,7 +63,11 @@ describe("Laya System One client", () => {
     const [url, init] = transport.mock.calls[0] ?? []
 
     expect(result.model).toBe("multilingual")
-    expect(String(url)).toBe("http://127.0.0.1:18871/v1/systemone")
+    const requestUrl = typeof url === "string" ? url : url instanceof URL ? url.href : url instanceof Request ? url.url : undefined
+
+    if (requestUrl === undefined) throw new Error("expected a request url")
+
+    expect(requestUrl).toBe("http://127.0.0.1:18871/v1/systemone")
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer secret")
   }))
 

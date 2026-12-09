@@ -7,6 +7,7 @@ import * as Fiber from "effect/Fiber"
 import * as PlatformError from "effect/PlatformError"
 import * as Sink from "effect/Sink"
 import * as Stream from "effect/Stream"
+import * as Redacted from "effect/Redacted"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as TestClock from "effect/testing/TestClock"
 import { harnessCommand } from "../src/init/harness-command.ts"
@@ -78,7 +79,7 @@ describe("installer preflight", () => {
 
       const spawner = ChildProcessSpawner.make((command) => Effect.sync(() => {
         if (!("command" in command)) throw new Error("unexpected pipeline")
-        commands.push([command.command, ...command.args].join(" "))
+        commands.push([command.command, ...command.args.map((word) => typeof word === "string" ? word : Redacted.value(word))].join(" "))
 
         return handle(version)
       }))

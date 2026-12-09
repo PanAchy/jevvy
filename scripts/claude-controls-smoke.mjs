@@ -123,14 +123,14 @@ try {
   control("toggle")
   const externalFrame = new Promise((resolveFrame) => { initialRender = resolveFrame })
 
-  for (const [tick, interval] of [...timers]) if (interval === 2000) tick()
+  for (const [tick, interval] of Array.from(timers)) if (interval === 2000) tick()
   await externalFrame
   ensure((await badge()).props.color === "red", "native indicator missed another process's change")
   let finishRead
   delayedRead = new Promise((resolveRead) => { finishRead = resolveRead })
   const entered = new Promise((resolveEntered) => { readEntered = resolveEntered })
 
-  for (const [tick, interval] of [...timers]) if (interval === 2000) tick()
+  for (const [tick, interval] of Array.from(timers)) if (interval === 2000) tick()
   await entered
   await handlers.get("session.end")($, {}, async (event) => event)
   const renderCount = renders

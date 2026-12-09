@@ -34,7 +34,11 @@ describe("OpenRouter client", () => {
     const [url, init] = transport.mock.calls[0] ?? []
     const headers = new Headers(init?.headers)
 
-    expect(String(url)).toBe(OPENROUTER_SYSTEMONE_URL)
+    const requestUrl = typeof url === "string" ? url : url instanceof URL ? url.href : url instanceof Request ? url.url : undefined
+
+    if (requestUrl === undefined) throw new Error("expected a request url")
+
+    expect(requestUrl).toBe(OPENROUTER_SYSTEMONE_URL)
     expect(headers.get("authorization")).toBe("Bearer secret")
     expect(headers.get("accept")).toBe("application/json")
     expect(headers.get("content-type")).toBe("application/json")

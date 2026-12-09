@@ -119,7 +119,7 @@ describe("Jevvy init command", () => {
 
       const spawner = ChildProcessSpawner.make((command) => Effect.sync(() => {
         if (!("command" in command)) throw new Error("unexpected pipeline")
-        events.push(`command:${command.command} ${command.args.join(" ")}`)
+        events.push(`command:${command.command} ${command.args.map((word) => typeof word === "string" ? word : Redacted.value(word)).join(" ")}`)
 
         return versionHandle(command.args[0] === "--version" ? version : "")
       }))
