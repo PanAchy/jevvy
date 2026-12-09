@@ -218,7 +218,7 @@ it("never claims rollback for an unACKed committed row after busy", () => {
 })
 
 it("rejects a committed unACKed UUID whose original command was changed", () => {
-  const changed = { ...event, command: "echo different-original-command" }
+  const changed = Object.assign(Object.fromEntries(Object.entries(event)), { command: "echo different-original-command" })
   const changedRow = codec.decode({ ...wireRow, command: changed.command, event_bytes: history.eventBytes(changed) })
   expect(() => check({ events: trace([ready, append, busy]), store: { rows: [changedRow] } })).toThrow(/wrong command/)
 })
@@ -262,8 +262,8 @@ it.each(["command", "model", "answer"])("positive control rejects a schema-valid
   expect(() => requirePositiveWriterControl(control, stored(original), history.eventBytes)).not.toThrow()
 
   const changed = field === "answer"
-    ? { ...original, detail: { ...original.detail, answers: { synthetic: { type: "noul", noul: 0.75 } } } }
-    : { ...original, [field]: `different-${field}` }
+    ? Object.assign(Object.fromEntries(Object.entries(original)), { detail: { ...original.detail, answers: { synthetic: { type: "noul", noul: 0.75 } } } })
+    : Object.assign(Object.fromEntries(Object.entries(original)), { [field]: `different-${field}` })
 
   const validChangedRow = stored(changed)
   expect(() => requirePositiveWriterControl(control, validChangedRow, history.eventBytes)).toThrow(/complete original payload/)

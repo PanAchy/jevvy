@@ -11,7 +11,7 @@ export const key = (name: string, input?: string, ctrl = false): Terminal.UserIn
 
 export const enter = key("return", "\r")
 
-export const textKeys = (value: string) => [...value].map((character) => key(character, character))
+export const textKeys = (value: string) => Array.from(value).map((character) => key(character, character))
 
 export const terminalSize = (columns: number, rows: number) => Effect.gen(function*() {
   const size = yield* Queue.make<Terminal.Size, Cause.Done>()

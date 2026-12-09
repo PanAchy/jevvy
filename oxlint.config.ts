@@ -18,6 +18,7 @@ const config: LintConfig = {
   ],
   rules: {
     "effecttsgo/effect-succeed-with-undefined": "error",
+    "typescript/no-misused-spread": "error",
     "effecttsgo/experimental-api-usage": "off",
     "effecttsgo/unstable-api-usage": "off",
   },
