@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import * as Clock from "effect/Clock"
+import * as DateTime from "effect/DateTime"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
@@ -98,7 +99,7 @@ export const runCalibrationPlan = Effect.fn("Calibration.runPlan")(function*(run
     )
 
     const finished = yield* Clock.currentTimeMillis
-    const timing = { ms: finished - started, timestamp: new Date(finished).toISOString() }
+    const timing = { ms: finished - started, timestamp: DateTime.formatIso(DateTime.makeUnsafe(finished)) }
 
     const record: CalibrationRecord = outcome.kind === "result"
       ? { ...entry, status: "result", effect: outcome.effect, answers: numericAnswers(outcome.judged.answers),
@@ -113,7 +114,7 @@ export const runCalibrationPlan = Effect.fn("Calibration.runPlan")(function*(run
   }
 
   const completedAt = yield* Clock.currentTimeMillis
-  const summary = summarizeCalibration(run.meta, records, new Date(completedAt).toISOString())
+  const summary = summarizeCalibration(run.meta, records, DateTime.formatIso(DateTime.makeUnsafe(completedAt)))
   yield* write(summary)
 
   return { output, summary }
