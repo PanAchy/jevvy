@@ -6,6 +6,7 @@ import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as Ref from "effect/Ref"
 import * as Result from "effect/Result"
+import * as Schema from "effect/Schema"
 import * as TestClock from "effect/testing/TestClock"
 import { HistoryTerminationError, HistoryWorkers, makeHistoryWorkersLayer, terminateHistoryWorker } from "../src/history/history-transport.ts"
 import { HistoryCommand } from "../src/history/history-protocol.ts"
@@ -18,7 +19,7 @@ class RejectingTerminationWorker extends Worker {
 
 it.effect("termination rejection stays a named typed failure rather than a defect", () => Effect.gen(function*() {
   const result = yield* terminateHistoryWorker({ terminate: () => Promise.reject(new Error("synthetic")) }).pipe(Effect.result)
-  expect(Result.isFailure(result) && result.failure instanceof HistoryTerminationError).toBe(true)
+  expect(Result.isFailure(result) && Schema.is(HistoryTerminationError)(result.failure)).toBe(true)
 }))
 
 it.effect("bounds an unresolved native termination promise", () => Effect.gen(function*() {
@@ -33,7 +34,7 @@ it.effect("bounds an unresolved native termination promise", () => Effect.gen(fu
   yield* Deferred.await(terminating)
   yield* TestClock.adjust("500 millis")
   const result = yield* Fiber.join(running)
-  expect(Result.isFailure(result) && result.failure instanceof HistoryTerminationError).toBe(true)
+  expect(Result.isFailure(result) && Schema.is(HistoryTerminationError)(result.failure)).toBe(true)
 }))
 
 it.live.each(["scope-close", "worker-failure"] as const)("recovers rejected native termination during %s without failing the owning scope", (kind) => Effect.gen(function*() {

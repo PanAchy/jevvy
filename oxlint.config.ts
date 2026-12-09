@@ -25,6 +25,7 @@ const config: LintConfig = {
     "effecttsgo/global-fetch-in-effect": "error",
     "effecttsgo/global-random-in-effect": "error",
     "effecttsgo/global-timers-in-effect": "error",
+    "effecttsgo/instance-of-schema": "error",
     "effecttsgo/map-some-to-as-some": "error",
     "effecttsgo/multiple-effect-provide": "error",
     "effecttsgo/prefer-typed-schema-decoder": "error",

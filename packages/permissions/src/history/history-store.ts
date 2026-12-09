@@ -16,7 +16,7 @@ const sqliteCode = (error: SqlError.SqlError): number => {
   return Option.isSome(parsed) ? parsed.value.errno & 255 : 0
 }
 
-const isBusy = (error: SqlError.SqlError | HistoryStorageError): boolean => !(error instanceof HistoryStorageError) && Predicate.isTagged(error.reason, "LockTimeoutError")
+const isBusy = (error: SqlError.SqlError | HistoryStorageError): boolean => !Schema.is(HistoryStorageError)(error) && Predicate.isTagged(error.reason, "LockTimeoutError")
 
 const classify = (error: SqlError.SqlError): HistoryStorageError =>
   new HistoryStorageError({ kind: isBusy(error) ? "busy" : "storage" })
@@ -86,7 +86,7 @@ export const initializeHistory = Effect.fn("ReviewHistory.initialize")(function*
     if (integrity[0]?.quick_check !== "ok") return yield* new HistoryStorageError({ kind: "storage" })
     yield* pruneCapacity()
   }))
-}, Effect.mapError((error) => error instanceof HistoryStorageError ? error : classify(error)))
+}, Effect.mapError((error) => Schema.is(HistoryStorageError)(error) ? error : classify(error)))
 
 export const appendHistory = Effect.fn("ReviewHistory.append")(function*(events: readonly HistoryEvent[]) {
   if (events.length === 0 || events.length > HISTORY_BATCH_ROWS) return yield* new HistoryStorageError({ kind: "worker" })
@@ -122,6 +122,6 @@ export const appendHistory = Effect.fn("ReviewHistory.append")(function*(events:
     return Effect.gen(function*() {
       yield* sql.withTransaction(sql`DELETE FROM events WHERE id IN (SELECT id FROM events ORDER BY ts, id LIMIT 256)`)
       yield* write
-    }).pipe(Effect.mapError((error) => error instanceof HistoryStorageError ? error : classify(error)))
+    }).pipe(Effect.mapError((error) => Schema.is(HistoryStorageError)(error) ? error : classify(error)))
   }))
 })

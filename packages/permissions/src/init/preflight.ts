@@ -64,7 +64,7 @@ export const inspectHarness = Effect.fn("Init.inspectHarness")(function*(harness
     return yield* Effect.all({
       code: handle.exitCode, stdout: Stream.mkString(Stream.decodeText(handle.stdout)), stderr: Stream.runDrain(handle.stderr),
     }, { concurrency: "unbounded" })
-  })).pipe(Effect.timeout(5000), Effect.catchIf((error) => !(error instanceof PreflightError), () => Effect.void))
+  })).pipe(Effect.timeout(5000), Effect.catchIf((error) => !Schema.is(PreflightError)(error), () => Effect.void))
 
   if (output !== undefined && output.code !== 0) {
     return yield* new PreflightError({ message: `${harness} --version exited with code ${output.code}. Automatic setup requires the selected CLI on PATH. Check that ${harness} --version works, then run setup again. Your Jevvy configuration was not changed.` })
