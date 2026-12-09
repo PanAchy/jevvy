@@ -102,7 +102,7 @@ export type JevvyConfig =
 
 class ConfigMissing extends Schema.TaggedError<ConfigMissing>()("ConfigMissing", {}) {}
 
-class ConfigFileError extends Schema.TaggedError<ConfigFileError>()("ConfigFileError", {
+class JevvyConfigError extends Schema.TaggedError<JevvyConfigError>()("JevvyConfigError", {
   reason: Schema.Literals(["read", "schema", "permissions", "policy"]),
 }) {}
 
@@ -135,32 +135,32 @@ const readDocument = Effect.fn("JevvyConfig.readDocument")(function*(path: strin
 
   const raw = yield* fs.readFileString(path).pipe(
     Effect.catchReason("PlatformError", "NotFound", () => new ConfigMissing()),
-    Effect.mapError((error) => error instanceof ConfigMissing ? error : new ConfigFileError({ reason: "read" })),
+    Effect.mapError((error) => error instanceof ConfigMissing ? error : new JevvyConfigError({ reason: "read" })),
   )
 
   const parseErrors: ParseError[] = []
   const decoded: unknown = parse(raw, parseErrors, { allowTrailingComma: true, disallowComments: false })
 
-  if (parseErrors.length > 0) return yield* new ConfigFileError({ reason: "schema" })
+  if (parseErrors.length > 0) return yield* new JevvyConfigError({ reason: "schema" })
 
   const document = yield* Schema.decodeUnknownEffect(JevvyConfigSchema, {
     onExcessProperty: "error",
   })(decoded).pipe(
-    Effect.mapError(() => new ConfigFileError({ reason: "schema" })),
+    Effect.mapError(() => new JevvyConfigError({ reason: "schema" })),
   )
 
   if (process.platform !== "win32" && hasCredentials(document)) {
-    const info = yield* fs.stat(path).pipe(Effect.mapError(() => new ConfigFileError({ reason: "read" })))
+    const info = yield* fs.stat(path).pipe(Effect.mapError(() => new JevvyConfigError({ reason: "read" })))
 
     if ((info.mode & 0o777) !== 0o600) {
-      yield* fs.chmod(path, 0o600).pipe(Effect.mapError(() => new ConfigFileError({ reason: "permissions" })))
+      yield* fs.chmod(path, 0o600).pipe(Effect.mapError(() => new JevvyConfigError({ reason: "permissions" })))
     }
   }
 
   return document
 })
 
-const invalidMessage = (reason: ConfigFileError["reason"]): string => {
+const invalidMessage = (reason: JevvyConfigError["reason"]): string => {
   if (reason === "policy") {
     return "Laya requires providers.laya.policy with matching checkpoint and questions; calibrate it before enabling auto-approval (top-level permissions.questions cannot configure Laya)"
   }
@@ -180,11 +180,11 @@ const environmentApiKey = (
 const providerSelection = (
   document: ConfigDocument,
   environment: EnvironmentApiKeys,
-): Effect.Effect<ProviderSelection, ConfigFileError> => {
+): Effect.Effect<ProviderSelection, JevvyConfigError> => {
   if (document.provider === "cloudflare") {
     const cloudflare = document.providers?.cloudflare
 
-    if (cloudflare === undefined) return new ConfigFileError({ reason: "schema" })
+    if (cloudflare === undefined) return new JevvyConfigError({ reason: "schema" })
 
     return Effect.succeed({
       provider: "cloudflare",
@@ -198,12 +198,12 @@ const providerSelection = (
     const custom = document.providers?.[document.provider]
 
     if (custom === undefined || (custom.endpoint.protocol !== "http:" && custom.endpoint.protocol !== "https:")) {
-      return new ConfigFileError({ reason: "schema" })
+      return new JevvyConfigError({ reason: "schema" })
     }
 
     if (document.provider === "microsoft" && (custom.endpoint.protocol !== "https:" ||
       custom.endpoint.username !== "" || custom.endpoint.password !== "")) {
-      return new ConfigFileError({ reason: "schema" })
+      return new JevvyConfigError({ reason: "schema" })
     }
 
     const apiKey = custom.apiKey === undefined
@@ -222,7 +222,7 @@ const providerSelection = (
     const laya = document.providers?.laya
 
     if (laya?.endpoint !== undefined && laya.endpoint.protocol !== "http:" && laya.endpoint.protocol !== "https:") {
-      return new ConfigFileError({ reason: "schema" })
+      return new JevvyConfigError({ reason: "schema" })
     }
 
     const fileApiKey = laya?.apiKey
@@ -261,7 +261,7 @@ const load = Effect.fn("JevvyConfig.load")(function*(path: string, environment: 
   if (Option.isNone(document)) return { kind: "unconfigured" as const }
 
   const environmentKeys = yield* EnvironmentApiKeys.parse(environment).pipe(
-    Effect.mapError(() => new ConfigFileError({ reason: "schema" })),
+    Effect.mapError(() => new JevvyConfigError({ reason: "schema" })),
   )
 
   const selection = yield* providerSelection(document.value, environmentKeys)
@@ -275,7 +275,7 @@ const load = Effect.fn("JevvyConfig.load")(function*(path: string, environment: 
 
     if (document.value.permissions?.questions !== undefined || policy === undefined ||
       policy.checkpoint !== (selection.model ?? DEFAULT_LAYA_MODEL)) {
-      return yield* new ConfigFileError({ reason: "policy" })
+      return yield* new JevvyConfigError({ reason: "policy" })
     }
 
     return { kind: "custom-policy" as const, selection, questions: policy.questions, timeoutMs, historyEnabled, reviewAskPatterns }
@@ -286,7 +286,7 @@ const load = Effect.fn("JevvyConfig.load")(function*(path: string, environment: 
   if (questions === undefined) return { kind: "shipped-policy" as const, selection, timeoutMs, historyEnabled, reviewAskPatterns }
 
   return { kind: "custom-policy" as const, selection, questions, timeoutMs, historyEnabled, reviewAskPatterns }
-}, Effect.catchTag("ConfigFileError", (error) =>
+}, Effect.catchTag("JevvyConfigError", (error) =>
   Effect.succeed({ kind: "invalid" as const, message: invalidMessage(error.reason) })))
 
 export const loadJevvyConfig = (
