@@ -28,6 +28,7 @@ const config: LintConfig = {
     "effecttsgo/unstable-api-usage": "off",
     "eslint/no-control-regex": "error",
     "typescript/no-base-to-string": "error",
+    "typescript/no-meaningless-void-operator": "error",
     "typescript/no-misused-spread": "error",
     "typescript/no-unsafe-unary-minus": "error",
     "typescript/restrict-template-expressions": "error",
