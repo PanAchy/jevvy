@@ -22,7 +22,7 @@ const ProviderFailureFields = {
   message: Schema.String,
   status: Schema.optional(Schema.Int),
   code: Schema.optional(Schema.String),
-  retryAfterMs: Schema.optional(Schema.Number),
+  retryAfterMs: Schema.optional(Schema.Finite),
 }
 
 export const JevProviderFailure = Schema.Struct(ProviderFailureFields)

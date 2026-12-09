@@ -13,7 +13,7 @@ import type { JevProvider, JevProviderErrorKind } from "./provider-error.ts"
 const ProviderErrorDetails = Schema.Struct({
   message: Schema.optional(Schema.String),
   type: Schema.optional(Schema.String),
-  code: Schema.optional(Schema.Union([Schema.String, Schema.Number])),
+  code: Schema.optional(Schema.Union([Schema.String, Schema.Finite])),
 })
 
 const ProviderErrorBody = Schema.Union([

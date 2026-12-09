@@ -13,7 +13,7 @@ const PermissionMode = Schema.Literals([
 const BashInput = Schema.Struct({
   command: Schema.NonEmptyString,
   description: Schema.optionalKey(Schema.String),
-  timeout: Schema.optionalKey(Schema.Number),
+  timeout: Schema.optionalKey(Schema.Finite),
   run_in_background: Schema.optionalKey(Schema.Boolean),
 })
 
