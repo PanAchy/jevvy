@@ -3,6 +3,7 @@
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import * as Clock from "effect/Clock"
+import * as DateTime from "effect/DateTime"
 import * as Config from "effect/Config"
 import * as ConfigProvider from "effect/ConfigProvider"
 import * as Effect from "effect/Effect"
@@ -43,7 +44,7 @@ const command = Command.make("calibrate", {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const commit = (yield* spawner.string(ChildProcess.make("git", ["rev-parse", "HEAD"], { cwd: root }))).trim()
   const now = yield* Clock.currentTimeMillis
-  const createdAt = new Date(now).toISOString()
+  const createdAt = DateTime.formatIso(DateTime.makeUnsafe(now))
 
   const meta = {
     provider: options.provider, requestedModel: model, expectedModel: model, questions: defaultApprovalQuestions,

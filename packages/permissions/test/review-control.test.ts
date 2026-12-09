@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import * as Clock from "effect/Clock"
+import * as DateTime from "effect/DateTime"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
@@ -219,7 +220,7 @@ describe("harness review controls", () => {
     const fs = yield* FileSystem.FileSystem
     const lock = `${path}.review-lock`
     yield* fs.makeDirectory(lock)
-    const expired = new Date(Date.now() - 30_000)
+    const expired = DateTime.toDateUtc(DateTime.makeUnsafe((yield* Clock.currentTimeMillis) - 30_000))
     yield* fs.utimes(lock, expired, expired)
     expect(yield* (yield* createReviewControl(path)).change("claude", false)).toEqual({ enabled: false })
   })))

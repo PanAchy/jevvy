@@ -21,6 +21,7 @@ const config: LintConfig = {
     "effecttsgo/crypto-random-uuid-in-effect": "error",
     "effecttsgo/effect-succeed-with-undefined": "error",
     "effecttsgo/experimental-api-usage": "off",
+    "effecttsgo/global-date-in-effect": "error",
     "effecttsgo/global-error-in-effect-failure": "error",
     "effecttsgo/global-fetch-in-effect": "error",
     "effecttsgo/global-random-in-effect": "error",

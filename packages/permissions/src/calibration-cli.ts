@@ -1,4 +1,5 @@
 import * as Clock from "effect/Clock"
+import * as DateTime from "effect/DateTime"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
@@ -74,7 +75,7 @@ const run = Effect.fn("JevvyCalibration.runPlan")(function*(
     expectedModel: selected.expectedModel,
     questions: config.questions,
     questionHash,
-    createdAt: new Date(createdAt).toISOString(),
+    createdAt: DateTime.formatIso(DateTime.makeUnsafe(createdAt)),
     calls: plan.length,
     corpora: corpora.map((corpus) => ({ name: corpus.name, hash: corpus.hash })),
   }
