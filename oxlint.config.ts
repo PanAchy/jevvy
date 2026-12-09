@@ -16,6 +16,10 @@ const config: LintConfig = {
     ".roo/**",
     ".windsurf/**",
   ],
+  rules: {
+    "effecttsgo/experimental-api-usage": "off",
+    "effecttsgo/unstable-api-usage": "off",
+  },
 }
 
 export default config
