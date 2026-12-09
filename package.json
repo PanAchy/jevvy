@@ -38,7 +38,7 @@
   "devDependencies": {
     "@changesets/changelog-github": "1.0.1",
     "@changesets/cli": "^3.0.3",
-    "@effect/tsgo": "0.74.2",
+    "@effect/tsgo": "0.76.0",
     "@effect/vitest": "4.1.0",
     "@opentui/core": "0.9.9",
     "@opentui/solid": "0.9.9",
@@ -46,7 +46,7 @@
     "@types/proper-lockfile": "4.1.4",
     "effect": "4.1.0",
     "esbuild": "^0.25.10",
-    "oxlint": "1.95.0",
+    "oxlint": "1.96.0",
     "oxlint-tsgolint": "7.0.2009",
     "solid-js": "1.9.17",
     "typescript": "7.0.2",
