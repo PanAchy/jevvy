@@ -1,4 +1,4 @@
-import { describe, it } from "@effect/vitest"
+import { describe, expect, it } from "@effect/vitest"
 import type { JevProviderError } from "../src/provider-error.ts"
 
 describe("tagged error brands", () => {
@@ -11,6 +11,6 @@ describe("tagged error brands", () => {
       message: "offline",
     }
 
-    void legacy
+    expect(legacy._tag).toBe("JevProviderError")
   })
 })
