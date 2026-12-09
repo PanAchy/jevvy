@@ -3,7 +3,6 @@ import * as NodePath from "@effect/platform-node/NodePath"
 import * as NodeStdio from "@effect/platform-node/NodeStdio"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
-import * as Layer from "effect/Layer"
 import * as Stdio from "effect/Stdio"
 import * as Stream from "effect/Stream"
 import { globalJevvyConfigPath } from "../config.ts"
@@ -31,6 +30,6 @@ const run = Effect.fn("ClaudeCode.runControl")(function*() {
   return 0
 })
 
-const code = await Effect.runPromise(run().pipe(Effect.provide(Layer.mergeAll(NodeFileSystem.layer, NodePath.layer, NodeStdio.layer))))
+const code = await Effect.runPromise(run().pipe(Effect.provide([NodeFileSystem.layer, NodePath.layer, NodeStdio.layer])))
 
 if (code !== 0) process.exitCode = code

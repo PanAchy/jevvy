@@ -6,7 +6,7 @@ export type JsonPrimitive = null | boolean | number | string
 
 export const Json = Schema.Json
 
-export type Json = Schema.Schema.Type<typeof Json>
+export type Json = typeof Json.Type
 
 export const NoulQuestion = Schema.Struct({
   type: Schema.Literal("noul"),
