@@ -23,7 +23,11 @@ describe("Zen client", () => {
     expect(transport).toHaveBeenCalledOnce()
 
     const [url, init] = transport.mock.calls[0] ?? []
-    expect(String(url)).toBe(ZEN_SYSTEMONE_URL)
+    const requestUrl = typeof url === "string" ? url : url instanceof URL ? url.href : url instanceof Request ? url.url : undefined
+
+    if (requestUrl === undefined) throw new Error("expected a request url")
+
+    expect(requestUrl).toBe(ZEN_SYSTEMONE_URL)
 
     const headers = new Headers(init?.headers)
 
@@ -63,7 +67,11 @@ describe("Zen client", () => {
     const [url, init] = transport.mock.calls[0] ?? []
     const headers = new Headers(init?.headers)
 
-    expect(String(url)).toBe(ZEN_SYSTEMONE_URL)
+    const requestUrl = typeof url === "string" ? url : url instanceof URL ? url.href : url instanceof Request ? url.url : undefined
+
+    if (requestUrl === undefined) throw new Error("expected a request url")
+
+    expect(requestUrl).toBe(ZEN_SYSTEMONE_URL)
     expect(init?.method).toBe("POST")
     expect(headers.get("authorization")).toBe("Bearer secret")
     expect(headers.has("x-api-key")).toBe(false)

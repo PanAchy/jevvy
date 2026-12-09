@@ -99,7 +99,10 @@ const server = createServer(async (req, res) => {
 
   res.writeHead(200, { "content-type": "text/event-stream" })
 
-  for (const [event, data] of events) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+  for (const [event, data] of events) {
+    if (typeof event !== "string") throw new Error("expected a string event name")
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+  }
   res.end()
 })
 
@@ -170,7 +173,7 @@ try {
 
   const timer = setTimeout(() => {
     if (headless) child.kill("SIGTERM")
-    else process.kill(-child.pid, "SIGTERM")
+    else if (typeof child.pid === "number") process.kill(-child.pid, "SIGTERM")
   }, headless ? 25_000 : 9_000)
 
   const status = await new Promise((resolve) => child.on("exit", resolve))
@@ -199,7 +202,7 @@ try {
     securitySent,
     trustSent,
     events,
-    output: headless ? undefined : stdout.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").slice(-2200),
+    output: headless ? undefined : stdout.replace(new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;?]*[A-Za-z]`, "g"), "").slice(-2200),
     stderr: stderr.slice(-1000),
     requests,
   }, null, 2))

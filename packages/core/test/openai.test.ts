@@ -36,7 +36,11 @@ describe("OpenAI Decisions client", () => {
 
     const [url, init] = transport.mock.calls[0] ?? []
 
-    expect(String(url)).toBe(OPENAI_DECISIONS_URL)
+    const requestUrl = typeof url === "string" ? url : url instanceof URL ? url.href : url instanceof Request ? url.url : undefined
+
+    if (requestUrl === undefined) throw new Error("expected a request url")
+
+    expect(requestUrl).toBe(OPENAI_DECISIONS_URL)
 
     const headers = new Headers(init?.headers)
 

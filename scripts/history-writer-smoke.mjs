@@ -221,6 +221,7 @@ if (writer) {
       ]
 
       for (const [name, frame] of terminalFaults) {
+        if (typeof name !== "string") throw new Error("expected a string fault name")
         const preload = join(root, `terminal-${name}.mjs`)
         await writeFile(preload, `
 import workers from "node:worker_threads"
