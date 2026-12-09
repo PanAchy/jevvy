@@ -1,4 +1,5 @@
 import { expect, describe, it } from "vitest"
+import * as Schema from "effect/Schema"
 import { initialTransition, setup, transition, types, type SnapshotFrom } from "xstate"
 import { eventBytes, projectHistory } from "../src/history.ts"
 import {
@@ -39,14 +40,11 @@ interface Ledger {
   readonly pending: Map<number, { readonly tag: string; readonly sequence: number } | undefined>
 }
 
-class Violation extends Error {
-  readonly rule: string
+class Violation extends Schema.TaggedError<Violation, { readonly brand: unique symbol }>()("Violation", {
+  message: Schema.String,
+}) {}
 
-  constructor(rule: string) {
-    super(rule)
-    this.rule = rule
-  }
-}
+const violation = (message: string) => new Violation({ message })
 
 const emptyLedger = (): Ledger => ({
   opened: new Set(),
@@ -70,7 +68,7 @@ const applyIntents = (ledger: Ledger, context: HistoryContext, intents: readonly
   for (const intent of intents) {
     switch (intent.type) {
       case "Open":
-        if (next.opened.has(intent.attemptId)) throw new Violation("attempt opened twice")
+        if (next.opened.has(intent.attemptId)) throw violation("attempt opened twice")
         next.opened.add(intent.attemptId)
         next.pending.set(intent.attemptId, undefined)
         break
@@ -83,25 +81,25 @@ const applyIntents = (ledger: Ledger, context: HistoryContext, intents: readonly
 
         if (HistoryCommand.guards.Append(command) &&
           !intents.some((value) => value.type === "StartTimer" && value.attemptId === attemptId && value.timer === "append")) {
-          throw new Violation("append without watchdog")
+          throw violation("append without watchdog")
         }
 
-        if (attemptId !== context.attemptId) throw new Violation("send for a stale attempt")
+        if (attemptId !== context.attemptId) throw violation("send for a stale attempt")
 
-        if (next.disposed.has(attemptId)) throw new Violation("send after dispose")
+        if (next.disposed.has(attemptId)) throw violation("send after dispose")
 
-        if (next.pending.get(attemptId) !== undefined) throw new Violation("more than one command in flight")
+        if (next.pending.get(attemptId) !== undefined) throw violation("more than one command in flight")
 
         const last = next.lastSequence.get(attemptId) ?? 0
 
-        if (command.sequence !== last + 1) throw new Violation("non-monotonic sequence")
+        if (command.sequence !== last + 1) throw violation("non-monotonic sequence")
 
         if (HistoryCommand.guards.Close(command)) {
-          if (next.closed.has(attemptId)) throw new Violation("more than one close")
+          if (next.closed.has(attemptId)) throw violation("more than one close")
           next.closed.add(attemptId)
         }
 
-        if (HistoryCommand.guards.Append(command) && next.closed.has(attemptId)) throw new Violation("append after close")
+        if (HistoryCommand.guards.Append(command) && next.closed.has(attemptId)) throw violation("append after close")
 
         next.lastSequence.set(attemptId, command.sequence)
         next.pending.set(attemptId, { tag: command._tag, sequence: command.sequence })
@@ -128,10 +126,10 @@ const checkStale = (before: Snapshot, after: Snapshot, event: HistoryEventPayloa
     after.context.diagnostics !== before.context.diagnostics ||
     after.context.closeAcknowledged !== before.context.closeAcknowledged ||
     after.context.buffer.length !== before.context.buffer.length) {
-    throw new Violation("stale event changed the current attempt")
+    throw violation("stale event changed the current attempt")
   }
 
-  if (intents.length > 0) throw new Violation("stale event emitted protocol effects")
+  if (intents.length > 0) throw violation("stale event emitted protocol effects")
 }
 
 interface SnapshotView {
@@ -146,21 +144,21 @@ const checkReply = (before: SnapshotView, after: SnapshotView, event: HistoryEve
 
   if (HistoryReply.guards.Stored(event.reply)) {
     if (before.value === "appending" && event.reply.sequence !== current.sequence) {
-      if (after.context.sequence !== current.sequence) throw new Violation("wrong Stored sequence advanced the attempt")
+      if (after.context.sequence !== current.sequence) throw violation("wrong Stored sequence advanced the attempt")
 
-      if (after.context.attemptLive) throw new Violation("wrong Stored sequence kept the attempt live")
+      if (after.context.attemptLive) throw violation("wrong Stored sequence kept the attempt live")
     } else if (before.value === "appending" && after.context.sequence !== current.sequence + 1) {
-      throw new Violation("matching Stored did not advance the sequence")
+      throw violation("matching Stored did not advance the sequence")
     } else if (before.value !== "appending" && after.context.sequence !== current.sequence) {
-      throw new Violation("unsolicited Stored advanced the sequence")
+      throw violation("unsolicited Stored advanced the sequence")
     }
   }
 
   if (HistoryReply.guards.Closed(event.reply)) {
     if (before.value === "closing" && event.reply.sequence === current.sequence) {
-      if (!after.context.closeAcknowledged || !after.context.settled) throw new Violation("matching Closed did not settle")
+      if (!after.context.closeAcknowledged || !after.context.settled) throw violation("matching Closed did not settle")
     } else if (after.context.closeAcknowledged && !current.closeAcknowledged) {
-      throw new Violation("unsolicited Closed acknowledged the close")
+      throw violation("unsolicited Closed acknowledged the close")
     }
   }
 }
@@ -171,26 +169,26 @@ const checkExit = (before: SnapshotView, after: SnapshotView, event: HistoryEven
   const current = before.context
 
   if (current.closeAcknowledged && event.code === 0) {
-    if (after.value !== before.value || after.context.diagnostics !== current.diagnostics) throw new Violation("normal exit after close changed the attempt")
+    if (after.value !== before.value || after.context.diagnostics !== current.diagnostics) throw violation("normal exit after close changed the attempt")
 
-    if (intents.length > 0) throw new Violation("normal exit after close emitted effects")
+    if (intents.length > 0) throw violation("normal exit after close emitted effects")
 
     return
   }
 
   if (current.closeAcknowledged) {
-    if (after.context.diagnostics.writer !== "worker") throw new Violation("abnormal exit after close was not reported")
+    if (after.context.diagnostics.writer !== "worker") throw violation("abnormal exit after close was not reported")
 
     return
   }
 
   if (current.settled || !current.attemptLive) {
-    if (after.value !== before.value || intents.length > 0) throw new Violation("owner termination changed the attempt")
+    if (after.value !== before.value || intents.length > 0) throw violation("owner termination changed the attempt")
 
     return
   }
 
-  if (after.context.attemptLive) throw new Violation("active exit kept the attempt live")
+  if (after.context.attemptLive) throw violation("active exit kept the attempt live")
 }
 
 const checkAdmission = (before: SnapshotView, after: SnapshotView, event: HistoryEventPayload, intents: readonly HistoryIntent[]) => {
@@ -199,14 +197,14 @@ const checkAdmission = (before: SnapshotView, after: SnapshotView, event: Histor
   if (after.context.buffer.length !== before.context.buffer.length ||
     after.context.diagnostics !== before.context.diagnostics ||
     intents.length > 0) {
-    throw new Violation("terminal admission changed history")
+    throw violation("terminal admission changed history")
   }
 }
 
 const checkSettledFailure = (context: Pick<HistoryContext, "stopping" | "settled">, event: HistoryEventPayload, report: HistoryDiagnostics | undefined) => {
   if (event.type !== "FinalizeTimeout" || !context.stopping || !context.settled) return
 
-  if (report !== undefined) throw new Violation("settled failure also timed out")
+  if (report !== undefined) throw violation("settled failure also timed out")
 }
 
 const clearReply = (ledger: Ledger, before: Snapshot, event: HistoryEventPayload): Ledger => {
@@ -338,7 +336,7 @@ const explore = (lifetime: "invocation" | "host") => {
   let transitions = 0
 
   while (queue.length > 0) {
-    if (explored >= 20_000) throw new Violation("exploration limit reached")
+    if (explored >= 20_000) throw violation("exploration limit reached")
     const node = queue.shift()
 
     if (node === undefined) break
@@ -360,7 +358,7 @@ const explore = (lifetime: "invocation" | "host") => {
         seen.add(key)
         queue.push({ snapshot: result.after, ledger: result.ledger, budget: nextBudget, path })
       } catch (error) {
-        if (error instanceof Violation) throw new Violation(`${error.rule} at ${JSON.stringify(path)}`)
+        if (Schema.is(Violation)(error)) throw violation(`${error.message} at ${JSON.stringify(path)}`)
         throw error
       }
     }

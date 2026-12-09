@@ -20,6 +20,7 @@ const config: LintConfig = {
     "effecttsgo/abort-controller-in-effect": "error",
     "effecttsgo/crypto-random-uuid-in-effect": "error",
     "effecttsgo/effect-succeed-with-undefined": "error",
+    "effecttsgo/extends-native-error": "error",
     "effecttsgo/experimental-api-usage": "off",
     "effecttsgo/global-date-in-effect": "error",
     "effecttsgo/global-error-in-effect-failure": "error",
