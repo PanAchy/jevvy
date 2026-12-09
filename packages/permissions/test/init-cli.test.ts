@@ -343,7 +343,7 @@ describe("Jevvy init command", () => {
       }, defaults)
 
       return { harnesses: ["opencode"], provider }
-    }), events), "/home/user/.config/jevvy/jevvy.jsonc").pipe(Effect.provide(platform), Effect.provide(NodeServices.layer))
+    }), events), "/home/user/.config/jevvy/jevvy.jsonc").pipe(Effect.provide(Layer.provideMerge(platform, NodeServices.layer)))
 
     expect(code).toBe(0)
     expect(parse(written).providers.laya.policy).toEqual(policy)
