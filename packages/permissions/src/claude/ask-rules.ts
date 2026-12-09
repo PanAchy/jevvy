@@ -19,8 +19,7 @@ const decodeSettings = Schema.decodeUnknownOption(Settings)
 const readSettings = Effect.fn("ClaudeCode.readAskRules")(function*(path: string) {
   const fs = yield* FileSystem.FileSystem
 
-  const raw = yield* fs.readFileString(path).pipe(
-    Effect.map(Option.some),
+  const raw = yield* Effect.asSome(fs.readFileString(path)).pipe(
     Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(Option.none<string>())),
     Effect.orElseSucceed(() => undefined),
   )

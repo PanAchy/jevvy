@@ -1,8 +1,11 @@
 import { describe, expect, it } from "@effect/vitest"
 import * as Effect from "effect/Effect"
 import * as Redacted from "effect/Redacted"
+import * as Schema from "effect/Schema"
 import { Integration } from "@opencode/schema/integration"
 import { apiKeyFromCredential, withOpenCodeCredential } from "../src/opencode/credential.ts"
+
+class CredentialResolutionFailed extends Schema.TaggedError<CredentialResolutionFailed, { readonly brand: unique symbol }>()("CredentialResolutionFailed", {}) {}
 
 const selection = (opencodeCredential?: string) => ({
   provider: "openrouter" as const,
@@ -53,7 +56,7 @@ describe("OpenCode credential", () => {
   }))
 
   it.effect("abstains when resolution fails", () => Effect.gen(function*() {
-    const resolved = yield* withOpenCodeCredential(selection("openrouter"), () => Effect.fail(new Error("offline")))
+    const resolved = yield* withOpenCodeCredential(selection("openrouter"), () => Effect.fail(new CredentialResolutionFailed()))
 
     expect(resolved.apiKey).toBeUndefined()
   }))
