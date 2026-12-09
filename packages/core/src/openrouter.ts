@@ -1,4 +1,4 @@
-import { createSystemOneClient } from "./system-one.ts"
+import { createSystemOneClient, systemOneBearer } from "./system-one.ts"
 import type { JevClient } from "./types.ts"
 
 export const DEFAULT_OPENROUTER_MODEL = "typesafe/jev-1.13"
@@ -12,5 +12,5 @@ export const createOpenRouterClient = (
   provider: "openrouter",
   url: OPENROUTER_SYSTEMONE_URL,
   model,
-  headers: { authorization: `Bearer ${apiKey}` },
+  authorization: systemOneBearer(apiKey),
 })

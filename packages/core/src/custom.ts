@@ -1,4 +1,4 @@
-import { createSystemOneClient } from "./system-one.ts"
+import { createSystemOneClient, systemOneAnonymous, systemOneBearer } from "./system-one.ts"
 import type { JevClient } from "./types.ts"
 
 export interface CustomSystemOneClientOptions {
@@ -13,7 +13,5 @@ export const createCustomSystemOneClient = (
   provider: "custom",
   url: options.endpoint,
   model: options.model,
-  headers: options.apiKey === undefined
-    ? {}
-    : { authorization: `Bearer ${options.apiKey}` },
+  authorization: options.apiKey === undefined ? systemOneAnonymous() : systemOneBearer(options.apiKey),
 })

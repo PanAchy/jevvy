@@ -1,4 +1,4 @@
-import { createSystemOneClient } from "./system-one.ts"
+import { createSystemOneClient, systemOneBearer } from "./system-one.ts"
 import type { JevClient } from "./types.ts"
 
 export const DEFAULT_VERCEL_MODEL = "typesafe-ai/jev"
@@ -12,5 +12,5 @@ export const createVercelClient = (
   provider: "vercel",
   url: VERCEL_SYSTEMONE_URL,
   model,
-  headers: { authorization: `Bearer ${apiKey}` },
+  authorization: systemOneBearer(apiKey),
 })
