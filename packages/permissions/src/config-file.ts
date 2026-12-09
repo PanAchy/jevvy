@@ -1,7 +1,7 @@
 import { Effect, FileSystem, Path, Schema } from "effect"
 import { acquireConfigLease } from "./config-lease.ts"
 
-export class ConfigFileError extends Schema.TaggedError<ConfigFileError>()("ConfigFileError", {
+export class ConfigFileError extends Schema.TaggedError<ConfigFileError, { readonly brand: unique symbol }>()("ConfigFileError", {
   operation: Schema.Literals(["read", "busy", "write"]),
 }) {}
 

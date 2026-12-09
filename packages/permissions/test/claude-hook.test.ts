@@ -59,7 +59,7 @@ const unavailable = (message = "Jevvy setup is incomplete") => ({
   message,
 })
 
-class SetupFailure extends Schema.TaggedError<SetupFailure>()("SetupFailure", {}) {}
+class SetupFailure extends Schema.TaggedError<SetupFailure, { readonly brand: unique symbol }>()("SetupFailure", {}) {}
 
 describe("Claude Code hook process mapping", () => {
   it.effect("classifies host-owned asks after one configuration load without acquiring a reviewer", () => Effect.gen(function*() {

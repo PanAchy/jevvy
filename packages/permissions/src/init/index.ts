@@ -74,7 +74,7 @@ export interface InitResult {
   readonly provider: InitProvider["provider"]
 }
 
-export class InitError extends Schema.TaggedError<InitError>()("InitError", {
+export class InitError extends Schema.TaggedError<InitError, { readonly brand: unique symbol }>()("InitError", {
   operation: Schema.Literals([
     "read-config",
     "parse-config",

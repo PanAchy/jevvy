@@ -11,7 +11,7 @@ import { permissionEffectOf } from "./engine.ts"
 import type { SelectedProvider } from "./providers.ts"
 import { toNoulQuestions } from "./questions.ts"
 
-export class CalibrationError extends Schema.TaggedError<CalibrationError>()("CalibrationError", {
+export class CalibrationError extends Schema.TaggedError<CalibrationError, { readonly brand: unique symbol }>()("CalibrationError", {
   operation: Schema.Literals(["read", "parse", "write", "evaluate", "setup"]),
   message: Schema.String,
 }) {}

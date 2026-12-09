@@ -23,6 +23,7 @@ const config: LintConfig = {
     "effecttsgo/map-some-to-as-some": "error",
     "effecttsgo/multiple-effect-provide": "error",
     "effecttsgo/prefer-typed-schema-decoder": "error",
+    "effecttsgo/schema-class-missing-brand": "error",
     "effecttsgo/schema-number": "error",
     "effecttsgo/unstable-api-usage": "off",
     "eslint/no-control-regex": "error",

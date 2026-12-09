@@ -21,7 +21,7 @@ const scratch = (prefix: string) => Effect.flatMap(
   (fs) => fs.makeTempDirectoryScoped({ prefix }),
 )
 
-class GitFixtureError extends Schema.TaggedError<GitFixtureError>()("GitFixtureError", {
+class GitFixtureError extends Schema.TaggedError<GitFixtureError, { readonly brand: unique symbol }>()("GitFixtureError", {
   command: Schema.Array(Schema.String),
   code: Schema.Finite,
   stderr: Schema.String,

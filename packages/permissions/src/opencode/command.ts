@@ -3,7 +3,7 @@ import type { CommandInvocation } from "@opencode/plugin/effect/command"
 import { Effect, Schema } from "effect"
 import type { ReviewControlError, ReviewSnapshot } from "../review-control.ts"
 
-export class ReviewCommandError extends Schema.TaggedError<ReviewCommandError>()("ReviewCommandError", {
+export class ReviewCommandError extends Schema.TaggedError<ReviewCommandError, { readonly brand: unique symbol }>()("ReviewCommandError", {
   message: Schema.String,
 }) {}
 

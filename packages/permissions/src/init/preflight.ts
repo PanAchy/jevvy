@@ -6,7 +6,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import type { InitHarness } from "./index.ts"
 import { harnessCommand } from "./harness-command.ts"
 
-export class PreflightError extends Schema.TaggedError<PreflightError>()("PreflightError", { message: Schema.String }) {}
+export class PreflightError extends Schema.TaggedError<PreflightError, { readonly brand: unique symbol }>()("PreflightError", { message: Schema.String }) {}
 
 const StableVersion = Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+$/))
 

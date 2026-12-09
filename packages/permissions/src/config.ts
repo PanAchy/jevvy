@@ -100,9 +100,9 @@ export type JevvyConfig =
     }
   | { readonly kind: "invalid"; readonly message: string }
 
-class ConfigMissing extends Schema.TaggedError<ConfigMissing>()("ConfigMissing", {}) {}
+class ConfigMissing extends Schema.TaggedError<ConfigMissing, { readonly brand: unique symbol }>()("ConfigMissing", {}) {}
 
-class JevvyConfigError extends Schema.TaggedError<JevvyConfigError>()("JevvyConfigError", {
+class JevvyConfigError extends Schema.TaggedError<JevvyConfigError, { readonly brand: unique symbol }>()("JevvyConfigError", {
   reason: Schema.Literals(["read", "schema", "permissions", "policy"]),
 }) {}
 
