@@ -70,7 +70,7 @@ export const sessionStartOutput = (message: string | undefined) =>
 export type ClaudeHookOutput = PermissionAllowOutput | ReturnType<typeof setupUnavailableOutput>
 
 export const decodeClaudeHookEvent = (raw: string): ClaudeHookEvent | undefined =>
-  Schema.decodeUnknownOption(ClaudeHookEventJson)(raw).pipe(
+  Schema.decodeOption(ClaudeHookEventJson)(raw).pipe(
     Option.filter((event) =>
       event.hook_event_name !== "PermissionRequest" || event.tool_input.command.trim().length > 0),
     Option.getOrUndefined,

@@ -96,7 +96,7 @@ export const appendHistory = Effect.fn("ReviewHistory.append")(function*(events:
   const rows: Array<typeof StoredHistoryRow.Encoded> = []
 
   for (const event of events) {
-    yield* Schema.decodeUnknownEffect(HistoryEvent, { onExcessProperty: "error" })(event).pipe(Effect.mapError(() => new HistoryStorageError({ kind: "storage" })))
+    yield* Schema.decodeEffect(HistoryEvent, { onExcessProperty: "error" })(event).pipe(Effect.mapError(() => new HistoryStorageError({ kind: "storage" })))
     const size = eventBytes(event)
     bytes += size
 
