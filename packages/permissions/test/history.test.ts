@@ -96,8 +96,8 @@ describe("review history projection", () => {
 
     if (event === undefined) throw new Error("missing event")
     const decode = Schema.decodeUnknownOption(HistoryEvent, { onExcessProperty: "error" })
-    expect(decode({ ...event, effect: "allow", reason: "explicit-ask" })._tag).toBe("None")
-    expect(decode({ ...event, endpoint: "secret-url" })._tag).toBe("None")
+    expect(decode(Object.assign(Object.fromEntries(Object.entries(event)), { effect: "allow", reason: "explicit-ask" }))._tag).toBe("None")
+    expect(decode(Object.assign(Object.fromEntries(Object.entries(event)), { endpoint: "secret-url" }))._tag).toBe("None")
     expect(Schema.decodeUnknownOption(HistoryCommand)({ ...HistoryCommand.cases.Append.make({ sequence: 1, events: [event] }), events: Array.from({ length: 17 }, () => event) })._tag).toBe("None")
     expect(Schema.decodeUnknownOption(HistoryReply, { onExcessProperty: "error" })({ ...HistoryReply.cases.Failed.make({ kind: "worker" }), message: "secret" })._tag).toBe("None")
   })
