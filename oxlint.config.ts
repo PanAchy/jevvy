@@ -18,6 +18,12 @@ const config: LintConfig = {
   ],
   rules: {
     "oxc/no-accumulating-spread": "error",
+    "no-restricted-imports": ["error", {
+      patterns: [{
+        group: ["effect/unstable", "effect/unstable/*"],
+        message: "Import the stable effect/* path. OpenCode serves its own effect build and rejects effect/unstable (issue #37, fixed in 16218c9).",
+      }],
+    }],
   },
 }
 
