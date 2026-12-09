@@ -110,7 +110,7 @@ const judgeResult = (
 }
 
 const validateQuestions = (questions: ApprovalQuestions): Effect.Effect<void, ReviewerConfigurationError> =>
-  Schema.decodeUnknownEffect(ApprovalQuestions, { onExcessProperty: "error" })(questions).pipe(
+  Schema.decodeEffect(ApprovalQuestions, { onExcessProperty: "error" })(questions).pipe(
     Effect.asVoid,
     Effect.mapError(() => new ReviewerConfigurationError({ message: "invalid approval questions" })),
   )
