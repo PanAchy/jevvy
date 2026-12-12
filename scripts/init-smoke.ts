@@ -250,7 +250,7 @@ const runScenario = Effect.fn("SetupSmoke.scenario")(function*(permissionsRoot: 
   yield* ensure(result.code === (scenario.expectedCode ?? 0), `${scenario.name}: unexpected exit ${result.code} ${result.stderr}`)
   yield* ensure(result.stderr === "", `${scenario.name}: unexpected stderr ${result.stderr}`)
   const rawCalls = yield* fs.readFileString(calls)
-  const recorded = yield* Effect.forEach(rawCalls.trim().split("\n").filter(Boolean), (line) => decodeCall(line))
+  const recorded = yield* Effect.forEach(rawCalls.trim().split("\n").filter(Boolean), (line) => decodeCall(line), { concurrency: 1 })
   const installs = recorded.filter(({ args }) => args[0] !== "--version")
   const written = yield* fs.exists(config)
 

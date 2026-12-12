@@ -24,7 +24,7 @@ export class HistoryWorkers extends Context.Service<HistoryWorkers, {
     terminationFailed: Effect.Effect<void>,
     workerFault: () => void,
   ) => Effect.Effect<Worker.Worker<unknown, HistoryCommand>, WorkerError.WorkerError>
-}>()("jevvy/HistoryWorkers") {}
+}>()("@jevvy/permissions/history/history-transport/HistoryWorkers") {}
 
 const PlatformFrame = Schema.Union([
   Schema.Tuple([Schema.Literal(0)]),

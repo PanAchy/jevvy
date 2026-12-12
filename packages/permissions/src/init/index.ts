@@ -94,7 +94,7 @@ export class InitPlatform extends Context.Service<InitPlatform, {
   readonly updateConfig: (path: string, edit: (raw: string | undefined) => Effect.Effect<string, InitError>) => Effect.Effect<void, InitError>
   readonly installHarness: (harness: InitHarness) => Effect.Effect<void, InitError>
   readonly inspectHarness: (harness: InitHarness) => Effect.Effect<string | undefined, InitError>
-}>()("@jevvy/permissions/InitPlatform") {
+}>()("@jevvy/permissions/init/InitPlatform") {
   static readonly layer = Layer.effect(
     InitPlatform,
     Effect.gen(function*() {
@@ -339,7 +339,7 @@ export const initializeJevvy = Effect.fn("Init.initializeJevvy")(function*(
 
   const platform = yield* InitPlatform
   yield* platform.updateConfig(configPath, (existing) => renderJevvyConfig(existing, plan.provider))
-  yield* Effect.forEach(plan.harnesses, platform.installHarness, { discard: true })
+  yield* Effect.forEach(plan.harnesses, platform.installHarness, { concurrency: 1, discard: true })
 
   return {
     configPath,

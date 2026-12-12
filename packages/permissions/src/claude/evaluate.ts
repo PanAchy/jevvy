@@ -49,7 +49,7 @@ const ClaudeHookEventJson = Schema.fromJsonString(Schema.Union([
 
 interface ClaudePermissionRequest extends Schema.Schema.Type<typeof ClaudePermissionRequest> {}
 
-export type ClaudeHookEvent = Schema.Schema.Type<typeof ClaudeHookEventJson>
+export type ClaudeHookEvent = typeof ClaudeHookEventJson.Type
 
 export const permissionAllowOutput = {
   hookSpecificOutput: {

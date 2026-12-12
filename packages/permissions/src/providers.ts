@@ -25,7 +25,7 @@ import * as Schema from "effect/Schema"
 
 export const BuiltInProvider = Schema.Literals(["zen", "typesafe", "openrouter", "vercel", "openai", "microsoft", "cloudflare", "laya"])
 
-export type BuiltInProvider = Schema.Schema.Type<typeof BuiltInProvider>
+export type BuiltInProvider = typeof BuiltInProvider.Type
 
 export type ProviderSelection =
   | {

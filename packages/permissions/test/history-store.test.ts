@@ -632,31 +632,29 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
 
   it.effect.each(["symlink", "hardlink", "mode", "wal", "shm", "unknown"] as const)("rejects unsafe %s stores and preserves files", (kind) => fixture(({ fs, paths, root }) => Effect.gen(function*() {
     const path = yield* prepareHistoryStore(paths.join(root, "jevvy.jsonc"))
-    yield* Effect.gen(function*() {
-      if (kind === "mode") yield* fs.chmod(path.filename, 0o644)
 
-      if (kind === "hardlink") yield* fs.link(path.filename, paths.join(root, "linked.sqlite"))
+    if (kind === "mode") yield* fs.chmod(path.filename, 0o644)
 
-      if (kind === "symlink") {
-        yield* fs.remove(path.filename)
-        yield* fs.writeFileString(paths.join(root, "target.sqlite"), "synthetic-preserve", { mode: 0o600 })
-        yield* fs.symlink(paths.join(root, "target.sqlite"), path.filename)
-      }
+    if (kind === "hardlink") yield* fs.link(path.filename, paths.join(root, "linked.sqlite"))
 
-      if (kind === "wal" || kind === "shm") yield* fs.writeFileString(`${path.filename}-${kind}`, "synthetic-preserve", { mode: 0o600 })
+    if (kind === "symlink") {
+      yield* fs.remove(path.filename)
+      yield* fs.writeFileString(paths.join(root, "target.sqlite"), "synthetic-preserve", { mode: 0o600 })
+      yield* fs.symlink(paths.join(root, "target.sqlite"), path.filename)
+    }
 
-      if (kind === "unknown") yield* fs.writeFileString(paths.join(root, "metrics", "unfamiliar"), "synthetic-preserve", { mode: 0o600 })
-    })
+    if (kind === "wal" || kind === "shm") yield* fs.writeFileString(`${path.filename}-${kind}`, "synthetic-preserve", { mode: 0o600 })
+
+    if (kind === "unknown") yield* fs.writeFileString(paths.join(root, "metrics", "unfamiliar"), "synthetic-preserve", { mode: 0o600 })
+
     expect(yield* prepareHistoryStore(paths.join(root, "jevvy.jsonc")).pipe(Effect.flip)).toBeInstanceOf(Error)
 
     if (kind === "unknown") expect(yield* fs.readFileString(paths.join(root, "metrics", "unfamiliar"))).toBe("synthetic-preserve")
   })))
 
   it.effect("rejects symlink ancestors and nonprivate roots", () => fixture(({ fs, paths, root }) => Effect.gen(function*() {
-    yield* Effect.gen(function*() {
-      yield* fs.makeDirectory(paths.join(root, "private"), { mode: 0o700 })
-      yield* fs.symlink(paths.join(root, "private"), paths.join(root, "alias"))
-    })
+    yield* fs.makeDirectory(paths.join(root, "private"), { mode: 0o700 })
+    yield* fs.symlink(paths.join(root, "private"), paths.join(root, "alias"))
     expect(yield* prepareHistoryStore(paths.join(root, "alias", "jevvy.jsonc")).pipe(Effect.flip)).toMatchObject({ kind: "unsafe-path" })
     yield* fs.chmod(paths.join(root, "private"), 0o755)
     expect(yield* prepareHistoryStore(paths.join(root, "private", "jevvy.jsonc")).pipe(Effect.flip)).toMatchObject({ kind: "unsafe-path" })
@@ -666,14 +664,12 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
     const path = yield* prepareHistoryStore(paths.join(root, "jevvy.jsonc"))
     const journal = `${path.filename}-journal`
     const sentinel = "unfamiliar-journal-preserve".repeat(10)
-    yield* Effect.gen(function*() {
-      const target = paths.join(root, "unfamiliar")
-      yield* fs.writeFileString(target, sentinel, { mode: 0o600 })
+    const target = paths.join(root, "unfamiliar")
+    yield* fs.writeFileString(target, sentinel, { mode: 0o600 })
 
-      if (kind === "symlink") yield* fs.symlink(target, journal)
-      else if (kind === "hardlink") yield* fs.link(target, journal)
-      else yield* fs.writeFileString(journal, sentinel, { mode: kind === "mode" ? 0o644 : 0o600 })
-    })
+    if (kind === "symlink") yield* fs.symlink(target, journal)
+    else if (kind === "hardlink") yield* fs.link(target, journal)
+    else yield* fs.writeFileString(journal, sentinel, { mode: kind === "mode" ? 0o644 : 0o600 })
     expect(yield* prepareHistoryStore(paths.join(root, "jevvy.jsonc")).pipe(Effect.flip)).toBeInstanceOf(Error)
     expect(yield* fs.readFileString(journal)).toBe(sentinel)
   })))

@@ -31,7 +31,7 @@ interface Capture {
   state: CaptureState
 }
 
-class ShellCallCapture extends Context.Service<ShellCallCapture, Capture>()("jevvy/OpenCode/ShellCallCapture") {}
+class ShellCallCapture extends Context.Service<ShellCallCapture, Capture>()("@jevvy/permissions/opencode/command-capture/ShellCallCapture") {}
 
 export const withShellCall = Effect.fn("OpenCode.withShellCall")(function*<A, E, R>(
   call: ToolCall,

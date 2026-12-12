@@ -21,7 +21,7 @@ export interface ReviewPresentationHost {
 export class ReviewPresentation extends Context.Service<ReviewPresentation, {
   readonly refresh: Effect.Effect<void>
   readonly toggle: Effect.Effect<void>
-}>()("@jevvy/permissions/ReviewPresentation") {
+}>()("@jevvy/permissions/review-presentation/ReviewPresentation") {
   static readonly layer = (host: ReviewPresentationHost) => Layer.effect(ReviewPresentation, Effect.gen(function*() {
     const mutex = yield* Semaphore.make(1)
     const refreshing = yield* Semaphore.make(1)
