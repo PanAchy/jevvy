@@ -81,7 +81,7 @@ const npmProcessId = Effect.fn("PackageReadme.npmProcessId")(function* () {
     const status = yield* fs.readFileString(`/proc/${shell}/status`)
     parent = /^PPid:[ \t]+(\d+)/m.exec(status)?.[1]
   } else {
-    const options = { encoding: "utf8", timeout: 5_000, windowsHide: true }
+    const options = { encoding: "utf8", timeout: process.platform === "win32" ? 20_000 : 5_000, windowsHide: true }
     parent = process.platform === "win32"
       ? execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter 'ProcessId = ${shell}').ParentProcessId`], options)
       : execFileSync("ps", ["-o", "ppid=", "-p", String(shell)], options)
