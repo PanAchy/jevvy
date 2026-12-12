@@ -167,7 +167,7 @@ describe.skipIf(process.platform === "win32")("read-only history path preflight"
     }) }
 
     expect(yield* checkClaudeHistorySetup({ configPath: join(root, "jevvy.jsonc") }, createHistoryFiles(files).preflightHistoryStore)).toContain("unsupported entries")
-    expect(reads).toBe(7)
+    expect(reads).toBe(6)
     expect(closed).toBe(true)
   }))
 })

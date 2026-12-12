@@ -7,7 +7,6 @@ import * as Fiber from "effect/Fiber"
 import type * as Layer from "effect/Layer"
 import type * as SqlClient from "effect/sql/SqlClient"
 import type * as SqlError from "effect/sql/SqlError"
-import * as Predicate from "effect/Predicate"
 import * as Queue from "effect/Queue"
 import * as Ref from "effect/Ref"
 import * as Result from "effect/Result"
@@ -16,19 +15,12 @@ import * as Schema from "effect/Schema"
 import * as WorkerRunner from "effect/workers/WorkerRunner"
 import { HistoryStorageError } from "../history.ts"
 import { HistoryCommand, HistoryReply } from "./history-protocol.ts"
-import { prepareHistoryStore, verifyHistoryPath, withHistoryWriterLock } from "./history-files.ts"
+import { prepareHistoryStore, verifyHistoryPath } from "./history-files.ts"
 import { appendHistory, initializeHistory } from "./history-store.ts"
 
-const retryStartupBusy = { times: 6, schedule: Schedule.spaced("50 millis"), while: (error: HistoryStorageError) => error.kind === "busy" }
-
-const retryBusy = { times: 40, schedule: Schedule.spaced("25 millis"), while: (error: HistoryStorageError) => error.kind === "busy" }
-
-const busyOrStorage = (error: unknown): HistoryStorageError => {
-  if (Schema.is(HistoryStorageError)(error)) return error
-
-  if (Predicate.isTagged(error, "SqlError") && "reason" in error && Predicate.isTagged(error.reason, "LockTimeoutError")) return new HistoryStorageError({ kind: "busy" })
-
-  return new HistoryStorageError({ kind: "storage" })
+const retryBusy = {
+  schedule: Schedule.spaced("25 millis").pipe(Schedule.upTo({ duration: "1 second" })),
+  while: (error: HistoryStorageError) => error.kind === "busy",
 }
 
 const program = Effect.fn("ReviewHistory.worker")(function*(sqlite: (filename: string) => Layer.Layer<SqlClient.SqlClient, SqlError.SqlError | HistoryStorageError>) {
@@ -52,10 +44,12 @@ const program = Effect.fn("ReviewHistory.worker")(function*(sqlite: (filename: s
 
   const work = Effect.gen(function*() {
     const input = yield* Schema.decodeUnknownEffect(Schema.Struct({ configPath: Schema.String }), { onExcessProperty: "error" })(workerData).pipe(Effect.mapError(() => new HistoryStorageError({ kind: "worker" })))
-    const path = yield* withHistoryWriterLock(input.configPath, prepareHistoryStore(input.configPath).pipe(Effect.retry(retryStartupBusy)))
+    const path = yield* prepareHistoryStore(input.configPath).pipe(Effect.retry(retryBusy))
 
     const sequence = yield* Effect.scoped(Effect.gen(function*() {
-      yield* withHistoryWriterLock(input.configPath, initializeHistory().pipe(Effect.andThen(verifyHistoryPath(path)), Effect.mapError(busyOrStorage), Effect.retry(retryStartupBusy)))
+      yield* initializeHistory().pipe(Effect.retry(retryBusy))
+      const verify = verifyHistoryPath(path).pipe(Effect.retry(retryBusy))
+      yield* verify
 
       const sequence = yield* Ref.make(1)
 
@@ -67,11 +61,8 @@ const program = Effect.fn("ReviewHistory.worker")(function*(sqlite: (filename: s
 
         if (HistoryCommand.guards.Close(command)) return false
 
-        yield* withHistoryWriterLock(input.configPath, Effect.gen(function*() {
-          yield* verifyHistoryPath(path)
-          yield* appendHistory(command.events)
-          yield* verifyHistoryPath(path)
-        }).pipe(Effect.mapError(busyOrStorage), Effect.retry(retryBusy)))
+        yield* verifyHistoryPath(path).pipe(Effect.andThen(appendHistory(command.events)), Effect.retry(retryBusy))
+        yield* verify
 
         yield* runner.send(0, HistoryReply.cases.Stored.make({ sequence: current }))
         yield* Ref.update(sequence, (value) => value + 1)
@@ -82,7 +73,7 @@ const program = Effect.fn("ReviewHistory.worker")(function*(sqlite: (filename: s
       yield* Effect.raceFirst(processCommand().pipe(Effect.repeat({ while: (more) => more })), Effect.raceFirst(Deferred.await(failed), Fiber.join(receiver)))
 
       return yield* Ref.get(sequence)
-    }).pipe(Effect.provide(sqlite(path.filename)), Effect.mapError(busyOrStorage)))
+    }).pipe(Effect.provide(sqlite(path.filename)), Effect.mapError((error) => Schema.is(HistoryStorageError)(error) ? error : new HistoryStorageError({ kind: "storage" }))))
 
     yield* runner.send(0, HistoryReply.cases.Closed.make({ sequence }))
   })

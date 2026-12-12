@@ -1,6 +1,6 @@
 import { constants } from "node:fs"
 import type { Stats } from "node:fs"
-import { lstat, mkdir, open, opendir, rm } from "node:fs/promises"
+import { lstat, mkdir, open, opendir } from "node:fs/promises"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 
@@ -35,7 +35,6 @@ export interface HistoryNative {
   readonly mkdir: (path: string) => Effect.Effect<void, HistoryNativeError>
   readonly open: (path: string, create: boolean) => Effect.Effect<HistoryFile, HistoryNativeError>
   readonly opendir: (path: string) => Effect.Effect<HistoryDirectory, HistoryNativeError>
-  readonly remove: (path: string) => Effect.Effect<void, HistoryNativeError>
 }
 
 export const historyNative: HistoryNative = {
@@ -54,5 +53,4 @@ export const historyNative: HistoryNative = {
     read: native(() => directory.read()),
     close: native(() => directory.close()),
   }))),
-  remove: (path) => native(() => rm(path)),
 }

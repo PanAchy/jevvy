@@ -1,13 +1,11 @@
 import type { Stats } from "node:fs"
-import * as Clock from "effect/Clock"
 import * as Effect from "effect/Effect"
 import * as Path from "effect/Path"
-import * as Schedule from "effect/Schedule"
 import * as Schema from "effect/Schema"
 import { HISTORY_DATABASE_BYTES, HistoryStorageError } from "../history.ts"
 import { historyMetadata } from "./metadata-values.ts"
 import { historyNative } from "./history-native.ts"
-import type { HistoryFile, HistoryNative, HistoryNativeError } from "./history-native.ts"
+import type { HistoryNative, HistoryNativeError } from "./history-native.ts"
 
 const privateFileMetadata = (info: Stats, maximum: number): boolean =>
   info.isFile() && info.uid === process.getuid?.() && (info.mode & 0o777) === 0o600 && info.size <= maximum
@@ -24,7 +22,6 @@ const historyFileLimits = {
   "AGENTS.md": 65_536,
   "schema.sql": 65_536,
   "event.schema.json": 65_536,
-  "history.lock": 64,
 }
 
 const privateJournalSnapshot = (info: Stats): boolean =>
@@ -239,50 +236,7 @@ export const createHistoryFiles = (files: HistoryNative, platform = process.plat
     return { filename, dev: info.dev, ino: info.ino }
   }, storageError, Effect.provide(Path.layer))
 
-  const lockRetry = { times: 40, schedule: Schedule.spaced("25 millis"), while: (error: HistoryStorageError) => error.kind === "busy" }
-
-  const claimWriterLock = Effect.fn("ReviewHistory.claimWriterLock")(function*(root: string) {
-    const { join } = yield* Path.Path
-    const path = join(root, "history.lock")
-
-    return yield* files.open(path, true).pipe(Effect.flatMap((file) => file.stat.pipe(Effect.map((info) => ({ file, path, dev: info.dev, ino: info.ino })))), Effect.catchIf((error) => error.kind === "exists", () => Effect.gen(function*() {
-      const info = yield* files.lstat(path).pipe(Effect.catchIf((missing) => missing.kind === "missing", () => Effect.fail(new HistoryStorageError({ kind: "busy" }))))
-
-      if (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid?.() || (info.mode & 0o777) !== 0o600 || info.size > historyFileLimits["history.lock"]) return yield* new HistoryStorageError({ kind: "unsafe-path" })
-
-      const now = yield* Clock.currentTimeMillis
-
-      if (now - info.mtimeMs >= 5_000) yield* files.remove(path).pipe(Effect.catchIf((error) => error.kind === "missing", () => Effect.void))
-
-      return yield* new HistoryStorageError({ kind: "busy" })
-    })))
-  }, storageError)
-
-  const releaseWriterLock = Effect.fn("ReviewHistory.releaseWriterLock")(function*(claim: { readonly path: string; readonly dev: number; readonly ino: number; readonly file: HistoryFile }) {
-    const info = yield* files.lstat(claim.path).pipe(Effect.catchIf((error) => error.kind === "missing", () => Effect.undefined))
-
-    if (info !== undefined && info.dev === claim.dev && info.ino === claim.ino) yield* files.remove(claim.path).pipe(Effect.catchIf((error) => error.kind === "missing", () => Effect.void))
-
-    yield* claim.file.close
-  }, storageError)
-
-  const withHistoryWriterLock = Effect.fn("ReviewHistory.withWriterLock")(function*<A, E, R>(configPath: string, body: Effect.Effect<A, E, R>) {
-    const root = yield* resolveHistoryRoot(configPath).pipe(Effect.mapError((error) => Schema.is(HistoryStorageError)(error) ? error : new HistoryStorageError({ kind: "storage" })))
-
-    yield* files.mkdir(root).pipe(Effect.catchIf((error) => error.kind === "exists", () => Effect.void), Effect.mapError(() => new HistoryStorageError({ kind: "storage" })))
-
-    const rootInfo = yield* files.lstat(root).pipe(Effect.mapError(() => new HistoryStorageError({ kind: "storage" })))
-
-    if (!privateDirectory(rootInfo)) return yield* new HistoryStorageError({ kind: "unsafe-path" })
-
-    return yield* Effect.acquireUseRelease(
-      claimWriterLock(root).pipe(Effect.retry(lockRetry)),
-      () => body,
-      (claim) => releaseWriterLock(claim),
-    )
-  }, Effect.provide(Path.layer))
-
-  return { prepareHistoryStore, verifyHistoryPath, preflightHistoryStore, withHistoryWriterLock }
+  return { prepareHistoryStore, verifyHistoryPath, preflightHistoryStore }
 }
 
 export interface VerifiedHistoryPath {
@@ -291,4 +245,4 @@ export interface VerifiedHistoryPath {
   readonly ino: number
 }
 
-export const { prepareHistoryStore, verifyHistoryPath, preflightHistoryStore, withHistoryWriterLock } = createHistoryFiles(historyNative)
+export const { prepareHistoryStore, verifyHistoryPath, preflightHistoryStore } = createHistoryFiles(historyNative)
