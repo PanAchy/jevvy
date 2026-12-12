@@ -2,6 +2,10 @@
 
 ## 0.10.2
 
+### Reliability
+
+- [#118](https://github.com/PanAchy/jevvy/pull/118) [`4848916`](https://github.com/PanAchy/jevvy/commit/48489164838f953b71c6ae87a8860a6d7180e6bd) - Retry saving review history when another writer briefly holds the database, including during startup.
+
 ### Fixes
 
 - [#98](https://github.com/PanAchy/jevvy/pull/98) [`f17fa4c`](https://github.com/PanAchy/jevvy/commit/f17fa4c1d63170e9e5cff7a41b52141a6f6871bb) - Leave Bash permission requests to Claude Code when the timeout is too large to parse as a finite number.
