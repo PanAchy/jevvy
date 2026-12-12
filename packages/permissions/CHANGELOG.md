@@ -1,5 +1,13 @@
 # @jevvy/permissions
 
+## 0.10.2
+
+### Patch Changes
+
+- [#98](https://github.com/PanAchy/jevvy/pull/98) [`f17fa4c`](https://github.com/PanAchy/jevvy/commit/f17fa4c1d63170e9e5cff7a41b52141a6f6871bb) - Leave Bash permission requests to Claude Code when the timeout exceeds the numeric range.
+
+- [#119](https://github.com/PanAchy/jevvy/pull/119) [`7704e92`](https://github.com/PanAchy/jevvy/commit/7704e92b0d26a8fa585c7fbcb58a52b75fcf6de4) - Use the default rate-limit cooldown when a provider's `Retry-After` delay overflows in milliseconds.
+
 ## 0.10.1
 
 ### Compatibility
