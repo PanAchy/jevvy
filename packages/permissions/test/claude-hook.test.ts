@@ -367,6 +367,14 @@ Claude Code permissions are unchanged.`,
     expect(output).toBeUndefined()
   }))
 
+  it.effect("abstains before loading configuration when a Bash timeout overflows", () => Effect.gen(function*() {
+    const load = vi.fn(() => Effect.succeed(ready(reviewer({ effect: "allow", judgments: [] }, []))))
+    const input = JSON.stringify({ ...permissionEvent(), tool_input: { command: "pwd", timeout: "overflow" } })
+
+    expect(yield* createClaudeHookHandler(load)(input.replace('"overflow"', "1e999"))).toBeUndefined()
+    expect(load).not.toHaveBeenCalled()
+  }))
+
   it.effect("does not load configuration for malformed input", () => Effect.gen(function*() {
     const allowReviewer = reviewer({ effect: "allow", judgments: [] }, [])
     const load = vi.fn(() => Effect.succeed(ready(allowReviewer)))
