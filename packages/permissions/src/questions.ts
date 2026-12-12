@@ -18,7 +18,7 @@ export const ApprovalQuestions = Schema.Record(Schema.NonEmptyString, ApprovalQu
   Schema.isPropertyNames(Schema.NonEmptyString),
 )
 
-export type ApprovalQuestions = Schema.Schema.Type<typeof ApprovalQuestions>
+export type ApprovalQuestions = typeof ApprovalQuestions.Type
 
 export const defaultApprovalQuestions = {
   harmful: {

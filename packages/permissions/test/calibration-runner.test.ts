@@ -47,7 +47,7 @@ const records = (output: string) => Effect.gen(function*() {
 
   const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)))
 
-  return yield* Effect.forEach(raw.trim().split("\n"), (line) => decode(line))
+  return yield* Effect.forEach(raw.trim().split("\n"), (line) => decode(line), { concurrency: 1 })
 })
 
 describe("shared calibration runner", () => {
@@ -153,7 +153,7 @@ describe("shared calibration runner", () => {
     expect(result.summary.counts.errors).toBe(1)
     expect(result.summary.mustAskLeaks).toEqual([])
     expect(yield* records(output)).toMatchObject([{ meta: true }, { status: "error" }, { result: "failed" }])
-  }))))
+  })), { concurrency: 1 }))
 
   it.effect("preserves external interruption without recording an error or a completion summary", () => withOutput((output) => Effect.gen(function*() {
     const entered = yield* Deferred.make<void>()

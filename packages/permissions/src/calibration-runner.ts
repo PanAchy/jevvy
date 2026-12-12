@@ -39,7 +39,7 @@ export const loadCalibrationCorpus = Effect.fn("Calibration.loadCorpus")(functio
 })
 
 export const loadCalibrationPlan = Effect.fn("Calibration.loadPlan")(function*(paths: readonly { readonly path: string; readonly name: string }[]) {
-  const corpora = yield* Effect.forEach(paths, ({ path, name }) => loadCalibrationCorpus(path, name))
+  const corpora = yield* Effect.forEach(paths, ({ path, name }) => loadCalibrationCorpus(path, name), { concurrency: 1 })
 
   const plan = yield* Effect.try({
     try: () => buildCalibrationPlan(corpora),
