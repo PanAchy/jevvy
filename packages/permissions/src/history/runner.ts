@@ -18,9 +18,10 @@ import { HistoryCommand, HistoryReply } from "./history-protocol.ts"
 import { prepareHistoryStore, verifyHistoryPath } from "./history-files.ts"
 import { appendHistory, initializeHistory } from "./history-store.ts"
 
-const retryStartupBusy = { times: 6, schedule: Schedule.spaced("50 millis"), while: (error: HistoryStorageError) => error.kind === "busy" }
-
-const retryBusy = { times: 2, schedule: Schedule.spaced("25 millis"), while: (error: HistoryStorageError) => error.kind === "busy" }
+const retryBusy = {
+  schedule: Schedule.spaced("25 millis").pipe(Schedule.upTo({ duration: "1 second" })),
+  while: (error: HistoryStorageError) => error.kind === "busy",
+}
 
 const program = Effect.fn("ReviewHistory.worker")(function*(sqlite: (filename: string) => Layer.Layer<SqlClient.SqlClient, SqlError.SqlError | HistoryStorageError>) {
   const runner = yield* (yield* WorkerRunner.WorkerRunnerPlatform).start<HistoryReply, unknown>()
@@ -31,47 +32,48 @@ const program = Effect.fn("ReviewHistory.worker")(function*(sqlite: (filename: s
     if (!(yield* Queue.offer(commands, command))) return yield* new HistoryStorageError({ kind: "worker" })
   })
 
+  const receiver = yield* runner.run((_port, raw) => Schema.decodeUnknownEffect(HistoryCommand, { onExcessProperty: "error" })(raw).pipe(
+    Effect.mapError(() => new HistoryStorageError({ kind: "worker" })),
+    Effect.flatMap(receive),
+    Effect.catch((error) => Deferred.fail(failed, error)),
+  )).pipe(
+    Effect.andThen(Effect.fail(new HistoryStorageError({ kind: "worker" }))),
+    Effect.mapError(() => new HistoryStorageError({ kind: "worker" })),
+    Effect.forkScoped,
+  )
+
   const work = Effect.gen(function*() {
+    const input = yield* Schema.decodeUnknownEffect(Schema.Struct({ configPath: Schema.String }), { onExcessProperty: "error" })(workerData).pipe(Effect.mapError(() => new HistoryStorageError({ kind: "worker" })))
+    const path = yield* prepareHistoryStore(input.configPath).pipe(Effect.retry(retryBusy))
+
     const sequence = yield* Effect.scoped(Effect.gen(function*() {
-      const input = yield* Schema.decodeUnknownEffect(Schema.Struct({ configPath: Schema.String }), { onExcessProperty: "error" })(workerData).pipe(Effect.mapError(() => new HistoryStorageError({ kind: "worker" })))
-      const path = yield* prepareHistoryStore(input.configPath).pipe(Effect.retry(retryStartupBusy))
+      yield* initializeHistory().pipe(Effect.retry(retryBusy))
+      const verify = verifyHistoryPath(path).pipe(Effect.retry(retryBusy))
+      yield* verify
 
-      return yield* Effect.gen(function*() {
-        yield* initializeHistory().pipe(Effect.andThen(verifyHistoryPath(path)), Effect.retry(retryStartupBusy))
+      const sequence = yield* Ref.make(1)
 
-        const receiver = yield* runner.run((_port, raw) => Schema.decodeUnknownEffect(HistoryCommand, { onExcessProperty: "error" })(raw).pipe(
-          Effect.mapError(() => new HistoryStorageError({ kind: "worker" })),
-          Effect.flatMap(receive),
-          Effect.catch((error) => Deferred.fail(failed, error)),
-        )).pipe(
-          Effect.andThen(Effect.fail(new HistoryStorageError({ kind: "worker" }))),
-          Effect.mapError(() => new HistoryStorageError({ kind: "worker" })),
-          Effect.forkScoped,
-        )
+      const processCommand = Effect.fn("ReviewHistory.processCommand")(function*() {
+        const command = yield* Queue.take(commands)
+        const current = yield* Ref.get(sequence)
 
-        const sequence = yield* Ref.make(1)
+        if (command.sequence !== current) return yield* new HistoryStorageError({ kind: "worker" })
 
-        const processCommand = Effect.fn("ReviewHistory.processCommand")(function*() {
-          const command = yield* Queue.take(commands)
-          const current = yield* Ref.get(sequence)
+        if (HistoryCommand.guards.Close(command)) return false
 
-          if (command.sequence !== current) return yield* new HistoryStorageError({ kind: "worker" })
+        yield* verifyHistoryPath(path).pipe(Effect.andThen(appendHistory(command.events)), Effect.retry(retryBusy))
+        yield* verify
 
-          if (HistoryCommand.guards.Close(command)) return false
-          yield* verifyHistoryPath(path).pipe(Effect.retry(retryBusy))
-          yield* appendHistory(command.events)
-          yield* verifyHistoryPath(path).pipe(Effect.retry(retryBusy))
-          yield* runner.send(0, HistoryReply.cases.Stored.make({ sequence: current }))
-          yield* Ref.update(sequence, (value) => value + 1)
+        yield* runner.send(0, HistoryReply.cases.Stored.make({ sequence: current }))
+        yield* Ref.update(sequence, (value) => value + 1)
 
-          return true
-        })
+        return true
+      })
 
-        yield* Effect.raceFirst(processCommand().pipe(Effect.repeat({ while: (more) => more })), Effect.raceFirst(Deferred.await(failed), Fiber.join(receiver)))
+      yield* Effect.raceFirst(processCommand().pipe(Effect.repeat({ while: (more) => more })), Effect.raceFirst(Deferred.await(failed), Fiber.join(receiver)))
 
-        return yield* Ref.get(sequence)
-      }).pipe(Effect.provide(sqlite(path.filename)), Effect.mapError((error) => Schema.is(HistoryStorageError)(error) ? error : new HistoryStorageError({ kind: "storage" })))
-    }))
+      return yield* Ref.get(sequence)
+    }).pipe(Effect.provide(sqlite(path.filename)), Effect.mapError((error) => Schema.is(HistoryStorageError)(error) ? error : new HistoryStorageError({ kind: "storage" }))))
 
     yield* runner.send(0, HistoryReply.cases.Closed.make({ sequence }))
   })
