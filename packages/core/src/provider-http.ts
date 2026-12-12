@@ -93,7 +93,10 @@ const retryAfter = Effect.fnUntraced(function*(response: HttpClientResponse.Http
 
   const seconds = Number(raw)
 
-  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1_000
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    const delayMs = seconds * 1_000
+    return Number.isFinite(delayMs) ? delayMs : undefined
+  }
 
   const date = Date.parse(raw)
 

@@ -151,11 +151,14 @@ describe("TypeSafe client", () => {
     })
   }))
 
-  it.effect("preserves TypeSafe rate limits as transient failures", () => Effect.gen(function*() {
+  it.effect.each([
+    { timing: "valid", retryAfter: "3", retryAfterMs: 3_000 },
+    { timing: "overflowing", retryAfter: "9".repeat(307), retryAfterMs: undefined },
+  ])("preserves rate limits with $timing Retry-After seconds", ({ retryAfter, retryAfterMs }) => Effect.gen(function*() {
     const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
       message: "Rate limit exceeded",
       type: "rate_limit_error",
-    }, { status: 429, headers: { "retry-after": "3" } }))
+    }, { status: 429, headers: { "retry-after": retryAfter } }))
 
     const client = createTypeSafeClient("busy", "jev-test")
 
@@ -170,7 +173,7 @@ describe("TypeSafe client", () => {
       kind: "rate-limited",
       status: 429,
       code: "rate_limit_error",
-      retryAfterMs: 3_000,
     })
+    expect(error.retryAfterMs).toBe(retryAfterMs)
   }))
 })
