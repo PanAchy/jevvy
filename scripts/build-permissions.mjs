@@ -36,6 +36,10 @@ await Effect.runPromise(
     const paths = yield* Path.Path
     const output = yield* paths.fromFileUrl(new URL("dist/history/metadata-values.js", root))
     yield* fs.writeFileString(output, `export const historyMetadata = Object.freeze(${JSON.stringify(createHistoryMetadata())});\n`)
+
+    // OpenCode Desktop reads this folder as source, so it is copied rather than bundled.
+    const gui = yield* paths.fromFileUrl(new URL("src/opencode/gui", root))
+    yield* fs.copy(gui, yield* paths.fromFileUrl(new URL("dist/gui", root)))
   }).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer))),
 )
 

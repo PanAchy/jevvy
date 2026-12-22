@@ -1,28 +1,35 @@
 import { runInNewContext } from "node:vm"
-import * as Effect from "effect"
-import * as EffectCore from "effect/Effect"
+import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
 import * as Path from "effect/Path"
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
 import * as NodePath from "@effect/platform-node/NodePath"
-import * as Solid from "solid-js"
-import * as gui from "@opencode/plugin/gui"
-import * as rpc from "@opencode/plugin/rpc"
 
-const bundle = await EffectCore.runPromise(
-  EffectCore.gen(function* () {
+const { exported, manifest, source } = await Effect.runPromise(
+  Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const paths = yield* Path.Path
     const root = paths.resolve(process.argv[2] ?? "packages/permissions")
+    const metadata = JSON.parse(yield* fs.readFileString(paths.join(root, "package.json")))
+    const exported = metadata.exports["./gui-experimental"]
+    const file = paths.resolve(root, exported)
 
-    return yield* fs.readFileString(paths.resolve(root, "dist", "gui-experimental.cjs"))
-  }).pipe(EffectCore.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer))),
+    return {
+      exported,
+      manifest: yield* fs.readFileString(file),
+      source: yield* fs.readFileString(paths.join(paths.dirname(file), "init.js")),
+    }
+  }).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer))),
 )
 
 const ensure = (condition, message) => {
   if (!condition) throw new Error(message)
 }
+
+ensure(exported.endsWith("/plugin.toml"), "OpenCode Desktop needs the GUI export to be a plugin.toml")
+ensure(manifest.includes('version = "1.0.0"'), "Changing the GUI version makes Desktop ask every user to approve it again")
+ensure(manifest.includes('capabilities = ["server-rpc"]'), "GUI must ask only for the RPC capability it uses")
 
 const until = async (check, message) => {
   const deadline = Date.now() + 5_000
@@ -30,193 +37,184 @@ const until = async (check, message) => {
   while (!check()) {
     if (Date.now() > deadline) throw new Error(message)
 
-    await new Promise((done) => setTimeout(done, 10))
+    await new Promise((done) => setTimeout(done, 2))
   }
+}
+
+const createSignal = () => {
+  const listeners = new Set()
+  let version = 0
+
+  return {
+    Connect: (listener) => { listeners.add(listener) },
+    Fire: (...values) => {
+      version++
+
+      for (const listener of listeners) listener(...values)
+    },
+    Version: () => version,
+  }
+}
+
+const createServer = (serverId, enabled) => ({
+  session: { id: `session-${serverId}`, serverId, directory: `/fixture/${serverId}` },
+  output: { enabled }, reads: 0, toggles: 0, failing: false, pending: undefined,
+})
+
+const a = createServer("a", true)
+const b = createServer("b", false)
+const servers = new Map([["a", a], ["b", b]])
+const connected = createSignal()
+const changed = createSignal()
+const routedChanged = createSignal()
+const toasts = []
+const commands = []
+const slots = []
+let routed
+
+const services = {
+  Server: {
+    Connected: connected,
+    OnEvent: (prefix, options) => {
+      ensure(prefix === "rpc.jevvy.permissions.control.changed", "GUI subscribed to the wrong event")
+      ensure(options.allServers === true, "GUI must follow sessions on any connected server")
+
+      return changed
+    },
+    RpcAsync: async (id, method, input, options) => {
+      ensure(id === "jevvy.permissions.control" && input === undefined, "GUI called the wrong RPC")
+      const server = servers.get(options.server)
+      ensure(options.directory === server.session.directory, "GUI used another server's directory")
+
+      if (method === "toggle") {
+        server.toggles++
+
+        if (!server.failing) server.output = { enabled: !server.output.enabled }
+      } else {
+        ensure(method === "get", "GUI called an unknown RPC method")
+        server.reads++
+      }
+
+      const output = server.pending === undefined ? server.output : await server.pending
+
+      return server.failing ? { ok: false, status: 503 } : { ok: true, status: 200, json: { output } }
+    },
+  },
+  Sessions: { Routed: () => routed, RoutedChanged: routedChanged },
+  Toast: { Show: (toast) => toasts.push(toast) },
 }
 
 const modules = new Map([
-  ["effect", Effect], ["solid-js", Solid],
-  ["@opencode/plugin/gui", gui], ["@opencode/plugin/rpc", rpc],
+  ["@opencode/plugin", { defineWindow: (setup) => setup }],
+  ["@opencode/ui", {
+    row: (props, children) => ({ props, children }),
+    text: (value, props) => ({ value, props }),
+  }],
 ])
 
-const exports = {}
+const module = { exports: {} }
 
-runInNewContext(bundle, {
-  exports,
-  document: { createElement: (name) => {
-    ensure(name === "button", "GUI must render a native header button")
-    const attributes = new Map()
-    let click
+// OpenCode's timers count in seconds. These run a hundred times faster.
+const delay = (seconds, run) => { setTimeout(run, seconds * 10).unref() }
 
-    return {
-      style: {},
-      setAttribute: (key, value) => attributes.set(key, value),
-      removeAttribute: (key) => attributes.delete(key),
-      getAttribute: (key) => attributes.get(key),
-      addEventListener: (event, listener) => {
-        ensure(event === "click", "GUI registered an unexpected button listener")
-        click = listener
-      },
-      click() { if (!this.disabled) click() },
-    }
-  } },
+runInNewContext(source, {
+  module,
   require: (name) => {
-    ensure(modules.has(name), `GUI bundle unexpectedly requires ${name}`)
+    ensure(modules.has(name), `GUI unexpectedly requires ${name}`)
 
     return modules.get(name)
   },
-}, { filename: "gui-experimental.cjs" })
+  task: {
+    spawn: (run, ...values) => { void run(...values) },
+    wait: (seconds) => new Promise((done) => { delay(seconds, done) }),
+    delay,
+  },
+}, { filename: "init.js" })
 
-const commands = new Set()
-
-const diagnostics = []
-
-const [session, setSession] = Solid.createSignal()
-
-const server = (directory, enabled) => {
-  const changed = new Set()
-  const state = { enabled, reads: 0, toggles: 0, changed, problem: undefined, pending: undefined, signal: undefined }
-
-  const client = {
-    rpc: () => ({
-      get: async (_input, options) => {
-        ensure(options.location.directory === directory, "GUI read used another server's directory")
-        state.reads++
-        state.signal = options.signal
-
-        return state.pending ?? { enabled: state.enabled, problem: state.problem }
-      },
-      toggle: async (_input, options) => {
-        ensure(options.location.directory === directory, "GUI toggle used another server's directory")
-        state.toggles++
-        state.enabled = !state.enabled
-
-        return { enabled: state.enabled }
-      },
-      events: { on: (name, listener) => {
-        ensure(name === "changed", "GUI subscribed to the wrong event")
-        changed.add(listener)
-
-        return () => changed.delete(listener)
-      } },
-    }),
-  }
-
-  return {
-    state,
-    session: { key: directory, location: { directory }, server: { client, connected: true } },
-    emit: () => { for (const listener of changed) listener() },
-  }
-}
-
-const a = server("/fixture/a", true)
-
-const b = server("/fixture/b", false)
-
-const [headerActive, setHeaderActive] = Solid.createSignal(true)
-
-const [headerSession, setHeaderSession] = Solid.createSignal()
-
-let indicator
-
-let cachedIndicator
-
-const dispose = Solid.createRoot((dispose) => {
-  exports.default.setup({
-    sessions: { current: session },
-    toast: { show: (toast) => diagnostics.push(toast) },
-    add: (token, item) => {
-      if (token === gui.Command) {
-        commands.add(item)
-        Solid.onCleanup(() => commands.delete(item))
-      } else if (token === gui.Slot) {
-        ensure(item.at === "session.header", "GUI must register its indicator in the session header")
-        indicator = item.render({
-          get session() { return headerSession() ?? session() ?? a.session },
-          get active() { return headerActive() },
-        })
-        cachedIndicator = item.render({ session: b.session, active: false })
-        Solid.onCleanup(() => { indicator = undefined; cachedIndicator = undefined })
-      } else {
-        throw new Error("Unexpected GUI contribution")
-      }
-    },
-  })
-
-  return dispose
+module.exports({
+  GetService: (name) => services[name],
+  CreateSignal: createSignal,
+  AddCommand: (command) => commands.push(command),
+  AddSlot: (slot) => slots.push(slot),
 })
 
-try {
-  ensure(indicator.hidden && indicator.disabled, "GUI must hide its header button without a routed session")
-  setSession(a.session)
-  await until(() => indicator?.style.color === "#15803d", "GUI did not load ON")
-  ensure(indicator.type === "button" && indicator.textContent === "Jevvy", "GUI ON must use its compact native header button")
-  ensure(indicator.getAttribute("aria-pressed") === "true", "GUI ON must expose its pressed state")
-  ensure(indicator.title.includes("enabled") && indicator.getAttribute("aria-label").includes("enabled"), "GUI must explain its enabled state accessibly")
-  ensure(commands.size === 1, "GUI must register exactly one toggle command")
-  ensure(cachedIndicator.hidden && cachedIndicator.disabled, "GUI must hide cached timeline indicators")
+ensure(commands.length === 1 && commands[0].id === "toggle", "GUI must register exactly one toggle command")
+ensure(slots.length === 1 && slots[0].at === "session.header", "GUI must register its indicator in the session header")
 
-  setHeaderActive(false)
-  ensure(indicator.hidden && indicator.disabled, "GUI must hide an inactive timeline's indicator")
-  indicator.click()
-  ensure(a.state.toggles === 0, "An inactive header must not toggle review")
-  setHeaderActive(true)
-  setHeaderSession(b.session)
-  ensure(indicator.hidden && indicator.disabled, "GUI must not show another session's status")
-  setHeaderSession(undefined)
+const view = { Memo: (_key, _version, render) => render(), Handler: (run) => run }
+const render = (server, active = true) => slots[0].render(view, { active, sessionId: server.session.id })
+const color = (server) => render(server)?.children[0].props.color
 
-  indicator.click()
-  await until(() => indicator?.style.color === "#b91c1c", "GUI click did not toggle OFF")
-  ensure(a.state.toggles === 1, "GUI click must persist exactly one toggle")
-  ensure(indicator.getAttribute("aria-pressed") === "false" && indicator.title.includes("disabled"), "GUI OFF must expose its state accessibly")
-  await until(() => indicator?.style.opacity === "0.35", "GUI indicator did not blink")
-  await until(() => indicator?.style.opacity === "1", "GUI indicator did not recover from its blink")
-
-  for (const command of commands) command.run()
-  await until(() => indicator?.style.color === "#15803d", "GUI palette command did not toggle ON")
-
-  a.state.enabled = false
-  a.emit()
-  await until(() => indicator?.style.color === "#b91c1c", "GUI did not follow an external toggle")
-
-  setSession(b.session)
-  ensure(indicator?.style.color === "var(--text-weak)", "GUI kept another server's state during a switch")
-  await until(() => indicator?.style.color === "#b91c1c", "GUI did not follow the selected server")
-  ensure(cachedIndicator.hidden && cachedIndicator.disabled, "GUI exposed a cached timeline after its session became current")
-  ensure(a.state.changed.size === 0 && b.state.changed.size === 1, "GUI leaked its old server subscription")
-  ensure(commands.size === 1, "GUI leaked a palette command on server switch")
-
-  b.state.problem = "Configure a provider on server B"
-  b.emit()
-  await until(() => diagnostics.length > 0, "GUI hid an actionable setup problem")
-  ensure(indicator?.style.color === "var(--text-weak)" && indicator?.getAttribute("aria-pressed") === undefined, "Unavailable GUI status must be neutral without a known toggle state")
-
-  b.state.problem = undefined
-  b.state.enabled = true
-  b.emit()
-  await until(() => indicator?.style.color === "#15803d", "GUI did not recover from setup failure")
-
-  let finishRead
-  b.state.pending = new Promise((finish) => { finishRead = finish })
-  const reads = b.state.reads
-  b.emit()
-  await until(() => b.state.reads > reads, "GUI did not start its pending read")
-  setSession(a.session)
-  await until(() => b.state.signal.aborted, "GUI did not abort a stale server read")
-  await until(() => indicator?.style.color === "#b91c1c", "GUI did not restore server A's state")
-  finishRead({ enabled: true })
-  ensure(indicator.style.color === "#b91c1c", "Stale server reply overwrote GUI state")
-
-  setSession({ ...a.session, server: { ...a.session.server, connected: false } })
-  ensure(indicator?.style.color === "var(--text-weak)" && indicator?.disabled, "Disconnected GUI status must be neutral and read-only")
-
-  setSession(undefined)
-  ensure(indicator.hidden && indicator.disabled, "GUI must hide its indicator when the session closes")
-  ensure(commands.size === 0, "GUI retained a command without an owning server")
-  ensure(a.state.changed.size === 0 && b.state.changed.size === 0, "GUI retained an event subscription after session close")
-  console.log("OpenCode GUI bundle sandbox smoke passed")
-} finally {
-  dispose()
-  ensure(commands.size === 0, "GUI did not clean up its commands")
-  ensure(indicator === undefined && cachedIndicator === undefined, "GUI did not clean up its indicators")
+const route = (server) => {
+  routed = server?.session
+  routedChanged.Fire()
 }
+
+ensure(render(a) === null, "GUI must hide its indicator without a routed session")
+route(a)
+ensure(color(a) === "text-weak", "GUI must stay neutral until the server answers")
+await until(() => color(a) === "status-success", "GUI did not load ON")
+ensure(render(a).children[0].value === "Jevvy" && render(a).props.role === "button", "GUI must render its compact header button")
+ensure(render(a).props.help.includes("is on") && render(a).props.label.includes("is on"), "GUI must explain its enabled state accessibly")
+ensure(render(a, false) === null, "GUI must hide an inactive timeline's indicator")
+ensure(render(b) === null, "GUI must not show another session's status")
+
+render(a).props.onPress()
+await until(() => color(a) === "status-danger", "GUI press did not toggle OFF")
+ensure(a.toggles === 1, "GUI press must persist exactly one toggle")
+await until(() => render(a).props.opacity < 1, "GUI indicator did not blink")
+await until(() => render(a).props.opacity === 1, "GUI indicator did not recover from its blink")
+
+commands[0].run()
+await until(() => color(a) === "status-success", "GUI command did not toggle ON")
+
+a.output = { enabled: false }
+changed.Fire()
+await until(() => color(a) === "status-danger", "GUI did not follow an external toggle")
+
+route(b)
+ensure(color(b) === "text-weak", "GUI kept another server's state during a switch")
+await until(() => color(b) === "status-danger", "GUI did not follow the selected server")
+
+b.output = { problem: "Configure a provider on server B" }
+changed.Fire()
+await until(() => toasts.length === 1, "GUI hid an actionable setup problem")
+ensure(color(b) === "text-weak" && render(b).props.help === "Configure a provider on server B", "GUI setup problem must be neutral and explained")
+
+const problemReads = b.reads
+await until(() => b.reads > problemReads + 1, "GUI did not retry after a setup problem")
+ensure(toasts.length === 1, "GUI repeated the same setup problem")
+b.output = { enabled: true, idle: true }
+await until(() => render(b).props.help.includes("nothing to review"), "GUI did not explain an idle setup")
+ensure(color(b) === "text-weak", "Idle GUI status must be neutral")
+b.output = { enabled: true }
+await until(() => color(b) === "status-success", "GUI did not recover without an event")
+
+const settledReads = b.reads
+await new Promise((done) => setTimeout(done, 150))
+ensure(b.reads === settledReads, "GUI kept polling a known status")
+
+b.failing = true
+commands[0].run()
+await until(() => toasts.length === 2, "GUI hid a failed toggle")
+ensure(color(b) === "text-weak", "GUI must not guess the status after a failed toggle")
+b.failing = false
+await until(() => color(b) === "status-success", "GUI did not recover from a failed toggle")
+
+let finishRead
+b.pending = new Promise((finish) => { finishRead = finish })
+changed.Fire()
+route(a)
+await until(() => color(a) === "status-danger", "GUI did not restore server A's state")
+finishRead({ enabled: true })
+await new Promise((done) => setTimeout(done, 5))
+ensure(color(a) === "status-danger", "Stale server reply overwrote GUI state")
+
+route(undefined)
+ensure(render(a) === null, "GUI must hide its indicator when the session closes")
+const toggles = a.toggles + b.toggles
+commands[0].run()
+ensure(a.toggles + b.toggles === toggles, "GUI toggled without an owning server")
+
+console.log("OpenCode GUI plugin smoke passed")
+process.exit(0)

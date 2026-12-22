@@ -59,7 +59,11 @@ Jevvy Permissions 0.11.0 and newer require OpenCode 2.3.0 or newer. If you canno
 
 ## Desktop indicator
 
-The desktop header indicator is experimental because it uses OpenCode Desktop's experimental GUI API. Keep the plugin in the desktop app's global `opencode.json(c)` to load its GUI. Disabling its GUI in **Settings > Extensions > Plugins** hides the controls but does not disable permission review.
+The header indicator needs OpenCode Desktop 2.6.4 or newer. It is experimental because it uses OpenCode Desktop's experimental GUI API. On older desktop versions the indicator does not appear, but Jevvy still reviews commands and `/jevvy` still works.
+
+The first time, Desktop asks whether to enable the Jevvy Permissions plugin. Choose **Enable**. The one capability it requests, `server-rpc`, lets the indicator read and change Jevvy's on or off setting. Desktop asks again after an update that changes the indicator.
+
+Keep the plugin in the desktop app's global `opencode.json(c)`. Disabling its GUI in **Settings > Extensions > Plugins** hides the indicator but does not disable permission review.
 
 ## Configuration
 
