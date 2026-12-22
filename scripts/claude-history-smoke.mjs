@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { join, resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { fileURLToPath } from "node:url"
+import { copyClaudePrograms } from "./claude-plugin-tree.mjs"
 import { captureHistoryFailure, prepareHistoryTrace } from "./history-smoke-evidence.mjs"
 import { checkHistoryCoverage, inspectHistory, loadHistoryCodec, readHistoryTrace, requirePositiveHookHistory, requirePositiveWriterControl } from "./history-smoke-contract.mjs"
 
@@ -26,11 +27,11 @@ const invocations = []
 
 const pending = new Set()
 
-const hook = join(temporary, "claude-hook.mjs")
+const hook = join(temporary, "claude-hook.js")
 
-copyFileSync(join(packed, "dist", "claude-hook.js"), hook)
+copyClaudePrograms(packed, temporary)
 
-copyFileSync(join(packed, "dist", "claude-history-worker.js"), join(temporary, "claude-history-worker.js"))
+writeFileSync(join(temporary, "package.json"), '{"type":"module"}')
 
 let answer = "allow"
 
@@ -186,17 +187,17 @@ try {
   settings()
   assert.equal(sessionStart(), undefined)
   assert.equal(existsSync(join(root, "metrics")), false, "Healthy SessionStart must not create history paths")
-  chmodSync(root, 0o755)
+  chmodSync(root, 0o775)
 
   try {
-    assert.match(sessionStart(), /Jevvy Permissions review history is unavailable.*not private/)
+    assert.match(sessionStart(), /Jevvy Permissions review history is unavailable.*another user could/)
     assert.equal(existsSync(join(root, "metrics")), false)
     settings(false)
     assert.equal(sessionStart(), undefined)
     writeFileSync(configPath, JSON.stringify({ provider: "typesafe", metrics: { enabled: true } }), { mode: 0o600 })
     const combined = sessionStart()
     assert.match(combined, /TYPESAFE_API_KEY/)
-    assert.match(combined, /Jevvy Permissions review history is unavailable.*not private/)
+    assert.match(combined, /Jevvy Permissions review history is unavailable.*another user could/)
   } finally {
     chmodSync(root, 0o700)
     settings()
@@ -246,7 +247,7 @@ try {
   finally { lock.exec("ROLLBACK"); lock.close() }
 
   assert.deepEqual(rows(), baseline)
-  chmodSync(root, 0o755)
+  chmodSync(root, 0o775)
 
   try { await invokeStorageFault("echo unsafe") }
   finally { chmodSync(root, 0o700) }

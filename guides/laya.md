@@ -41,4 +41,4 @@ Create a separate candidate `jevvy.jsonc`, not an edit to the active global file
 
 Run `jevvy-calibrate --config` against the candidate, first with `--dry-run`, then with a private `--output` file. The bundled baseline must pass with no `must-ask` approvals, provider errors, or checkpoint mismatches. Review false prompts and latency too. Laya's `routing.model` must match the requested checkpoint; the separate top-level `model` names its family.
 
-Only after a passing run and your review should you copy the candidate's policy to the active global file. Keep the server and checkpoint stable between calibration and use. Restart OpenCode after saving the policy, then verify `jevvy.permissions` is active. Claude Code reads the file on each hook invocation; incomplete setup leaves its host prompts in control.
+Only after a passing run and your review should you copy the candidate's policy to the active global file. Keep the server and checkpoint stable between calibration and use. OpenCode and Claude Code use the new policy from the next review; run `/jevvy` if the badge is neutral to see why. Incomplete setup leaves the host's prompts in control.

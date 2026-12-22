@@ -1,6 +1,8 @@
 # Configuration
 
-Jevvy Permissions reads one global file at `~/.config/jevvy/jevvy.jsonc`. Project repositories cannot override it. JSONC comments and trailing commas are supported.
+Jevvy Permissions reads one global file at `~/.config/jevvy/jevvy.jsonc`. Project repositories cannot override it. JSONC comments and trailing commas are supported. Changes apply to the next review, without restarting OpenCode or Claude Code.
+
+Set the `JEVVY_CONFIG` environment variable to use another file.
 
 ```jsonc
 {
@@ -16,6 +18,8 @@ Jevvy Permissions reads one global file at `~/.config/jevvy/jevvy.jsonc`. Projec
 | `provider` | Required | Provider preset. |
 | `providers.<provider>.apiKey` | Unset | API key; takes precedence over its environment variable. |
 | `providers.<provider>.opencodeCredential` | Unset | OpenCode integration ID for API-key reuse. File and environment keys take priority. OpenCode only. |
+| `providers.<provider>.model` | Provider's default | Model to use. Required for `custom` and `microsoft`; not available for `openai`. Jevvy's default questions were calibrated with specific Jev models, so changing the model means that evidence no longer applies. |
+| `permissions.questions` | Jevvy's four questions | Replaces the default questions. See [Approval policy](#approval-policy). |
 | `permissions.timeoutMs` | `5000` | Review timeout in milliseconds. Host deadlines can end a request sooner. |
 | `permissions.reviewAskPatterns` | `{ "opencode": [], "claude": [] }` | Host-scoped ask-rule nominations by exact string. See [Delegate ask rules](review-asks.md). |
 | `permissions.opencode.enabled` | `true` | Turn auto-review on or off for OpenCode. `/jevvy` updates this setting. |
@@ -122,14 +126,14 @@ Notes are off by default and work on every platform, including Windows. Answer y
 
 Notes never change a permission decision and never contain the command. There is no note when auto-review is off, setup is incomplete, Claude Code settings cannot be read, or your agent already allowed or denied the command.
 
-OpenCode reads the setting at startup and stores notes in the session. Jevvy removes them from model requests while its plugin is active. If you later remove the plugin, the model can see notes left in old sessions.
+OpenCode stores notes in the session. Jevvy removes them from model requests while its plugin is active. If you later remove the plugin, the model can see notes left in old sessions.
 
 In Claude Code, each line starts with `jevvy-permissions:` instead of `Jevvy:`, and Claude does not read it. A settings change applies within a few seconds. Managed settings, and Team or Enterprise logins, can stop plugins from showing notes. Auto-review still works there.
 
 ## Review history
 
-History is off by default. Set `metrics.enabled` to `true` to record completed permission reviews from OpenCode and Claude Code in `metrics/history.sqlite`, beside the global configuration (usually `~/.config/jevvy/metrics/history.sqlite`). OpenCode reads the setting at startup; Claude Code reads it on each review.
+History is off by default. Set `metrics.enabled` to `true` to record completed permission reviews from OpenCode and Claude Code in `metrics/history.sqlite`, beside the global configuration (usually `~/.config/jevvy/metrics/history.sqlite`).
 
 History records commands verbatim, including host-owned explicit asks that Jevvy skips without a provider call. Raw model answers are stored only for judged reviews. The database can contain secrets. History is unavailable on Windows.
 
-To inspect it, open the database read-only with a SQLite client. `metrics/AGENTS.md`, `schema.sql`, and `event.schema.json` beside it describe the schema and safe queries. Coverage is incomplete because eviction, drops, failures, disabled periods, and host shutdown omit records, so missing rows do not mean zero activity. The store holds at most 10,000 rows, 16 MiB of logical event bytes, and 32 MiB in the main database. There is no age expiry, and disabling history does not erase records. The global configuration and `metrics` directories must be private to your user. SQLite reopens the verified pathname, so owner-only directories do not protect against a hostile same-user process replacing the path.
+To inspect it, open the database read-only with a SQLite client. `metrics/AGENTS.md`, `schema.sql`, and `event.schema.json` beside it describe the schema and safe queries. Coverage is incomplete because eviction, drops, failures, disabled periods, and host shutdown omit records, so missing rows do not mean zero activity. The store holds at most 10,000 rows, 16 MiB of logical event bytes, and 32 MiB in the main database. There is no age expiry, and disabling history does not erase records. You must own the configuration folder and be the only user who can write to it, and Jevvy keeps the `metrics` folder readable only by you. SQLite reopens the verified pathname, so owner-only directories do not protect against a hostile same-user process replacing the path.

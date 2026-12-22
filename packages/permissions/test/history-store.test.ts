@@ -652,12 +652,15 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
     if (kind === "unknown") expect(yield* fs.readFileString(paths.join(root, "metrics", "unfamiliar"))).toBe("synthetic-preserve")
   })))
 
-  it.effect("rejects symlink ancestors and nonprivate roots", () => fixture(({ fs, paths, root }) => Effect.gen(function*() {
+  it.effect("rejects symlink ancestors and roots others can write, but accepts ordinary permissions", () => fixture(({ fs, paths, root }) => Effect.gen(function*() {
     yield* fs.makeDirectory(paths.join(root, "private"), { mode: 0o700 })
     yield* fs.symlink(paths.join(root, "private"), paths.join(root, "alias"))
     expect(yield* prepareHistoryStore(paths.join(root, "alias", "jevvy.jsonc")).pipe(Effect.flip)).toMatchObject({ kind: "unsafe-path" })
-    yield* fs.chmod(paths.join(root, "private"), 0o755)
+    yield* fs.chmod(paths.join(root, "private"), 0o775)
     expect(yield* prepareHistoryStore(paths.join(root, "private", "jevvy.jsonc")).pipe(Effect.flip)).toMatchObject({ kind: "unsafe-path" })
+    yield* fs.chmod(paths.join(root, "private"), 0o755)
+    yield* prepareHistoryStore(paths.join(root, "private", "jevvy.jsonc"))
+    expect((yield* fs.stat(paths.join(root, "private", "metrics"))).mode & 0o777).toBe(0o700)
   })))
 
   it.effect.each(["symlink", "hardlink", "mode", "malformed"] as const)("preserves and rejects a %s rollback sidecar", (kind) => fixture(({ fs, paths, root }) => Effect.gen(function*() {

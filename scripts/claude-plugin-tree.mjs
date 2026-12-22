@@ -6,6 +6,13 @@ export const claudePluginSource = { source: "url", url: "https://github.com/PanA
 
 const writeJson = (path, value) => writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`)
 
+/** Claude Code runs these files on their own, without node_modules. */
+export const copyClaudePrograms = (packageRoot, destination) => {
+  for (const file of readdirSync(join(packageRoot, "dist")).filter((file) => /^claude-.*\.js$/u.test(file))) {
+    cpSync(join(packageRoot, "dist", file), join(destination, file))
+  }
+}
+
 /**
  * Copies the self-contained Claude Code plugin out of a built `@jevvy/permissions` package.
  * Claude Code compares `plugin.json` versions to decide whether to update, so the version is stamped here.
@@ -20,9 +27,7 @@ export const stageClaudePlugin = (packageRoot, destination) => {
     cpSync(join(packageRoot, file), join(destination, file), { recursive: true })
   }
 
-  for (const file of readdirSync(join(packageRoot, "dist")).filter((file) => /^claude-.*\.js$/u.test(file))) {
-    cpSync(join(packageRoot, "dist", file), join(destination, "dist", file))
-  }
+  copyClaudePrograms(packageRoot, join(destination, "dist"))
 
   mkdirSync(join(destination, ".claude-plugin"), { recursive: true })
   writeJson(join(destination, ".claude-plugin", "plugin.json"), { ...manifest, version })

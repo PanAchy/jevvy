@@ -23,7 +23,6 @@ export const createOpenCodeShellFixture = () => {
     },
     shell: { hook },
     permission: { hook },
-    hasPermissionHook: () => hooks.has("evaluate"),
     evaluateShell: (event, command, cwd) => shell.execute({ command, cwd, event }, {
       sessionID: event.sessionID,
       messageID: event.source.messageID,

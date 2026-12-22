@@ -37,7 +37,7 @@ export default Plugin.define({
         title: "Toggle Jevvy",
         group: "Jevvy",
         palette: true,
-        run: () => runtime.runPromise(presentation.toggle),
+        run: () => runtime.runPromise(Effect.asVoid(presentation.toggle)),
       }],
     }))
 

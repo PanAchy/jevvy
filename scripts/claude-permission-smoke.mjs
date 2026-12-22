@@ -198,7 +198,7 @@ const run = async (name, options = {}) => {
     permissions: { timeoutMs: 2000, claude: { enabled: options.enabled ?? true }, transcriptNotes: { enabled: options.note !== undefined }, reviewAskPatterns: options.nominations ?? { claude: ["Bash(echo jevvy-*)"] } },
   }))
 
-  if (options.unsafeRoot === true) chmodSync(join(xdg, "jevvy"), 0o755)
+  if (options.unsafeRoot === true) chmodSync(join(xdg, "jevvy"), 0o775)
   const command = options.command ?? `echo jevvy-${name}`
   current = { command, answer: options.answer ?? "allow", judgments: [], events: [], chat: [], toolResults: [], errors: [], unexpected: [], sent: false }
   const state = current
@@ -339,7 +339,7 @@ const run = async (name, options = {}) => {
 
     if (options.unsafeRoot === true) {
       assert.ok(transcript.includes("Jevvy Permissions review history is unavailable"), "Actual SessionStart must show the history setup warning")
-      assert.ok(transcript.includes("not private"))
+      assert.ok(transcript.includes("another user could"))
       assert.ok(transcript.includes("metrics.enabled to false"))
       assert.ok(debug.includes("Hooks: SessionStart:startup [node"))
     }

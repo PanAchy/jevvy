@@ -3,16 +3,14 @@ const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
 
 const RPC = "jevvy.permissions.control";
-const RETRY_SECONDS = 5;
+const POLL_SECONDS = 5;
 const BLINK_SECONDS = 0.25;
 const UNKNOWN = Object.freeze({ enabled: undefined, help: "Jevvy Permissions status is unavailable on this server." });
 
 function describe(output) {
-    if (output.problem !== undefined) return { enabled: undefined, help: output.problem };
+    const inactive = output.problem ?? output.idle;
 
-    if (output.enabled === true && output.idle === true) {
-        return { enabled: undefined, help: "Jevvy Permissions has nothing to review. Run /jevvy for details." };
-    }
+    if (inactive !== undefined) return { enabled: undefined, help: inactive };
 
     if (output.enabled === undefined) return UNKNOWN;
 
@@ -32,12 +30,12 @@ module.exports = plugin.defineWindow((ctx) => {
     let blink = 0;
     let reported;
 
-    function report(problem) {
-        if (problem !== undefined && problem !== reported) {
-            Toast.Show({ title: "Jevvy Permissions", description: problem, variant: "error" });
+    function report(message) {
+        if (message !== undefined && message !== reported) {
+            Toast.Show({ title: "Jevvy Permissions", description: message, variant: "error" });
         }
 
-        reported = problem;
+        reported = message;
     }
 
     // Blinks twice, so a change made elsewhere is noticed.
@@ -80,7 +78,13 @@ module.exports = plugin.defineWindow((ctx) => {
         const output = response.ok && response.json ? response.json.output : undefined;
         show(output ? describe(output) : UNKNOWN);
 
-        if (output) report(output.problem);
+        // Asking always gets an answer, even one that was shown before.
+        const answer = method === "toggle" ? output?.problem ?? output?.idle ?? output?.warning : undefined;
+
+        if (answer !== undefined) reported = undefined;
+
+        if (method === "get" && output) report(output.problem ?? output.warning);
+        else if (answer !== undefined) report(answer);
 
         return response;
     }
@@ -118,10 +122,10 @@ module.exports = plugin.defineWindow((ctx) => {
         refresh();
     }
 
-    // Server plugins load after the window connects, and a setup problem can be fixed at any time.
-    function retry() {
-        if (status.enabled === undefined) refresh();
-        task.delay(RETRY_SECONDS, retry);
+    // Finds plugins that load late and configuration changes, which send no event.
+    function poll() {
+        refresh();
+        task.delay(POLL_SECONDS, poll);
     }
 
     Sessions.RoutedChanged.Connect(follow);
@@ -158,5 +162,5 @@ module.exports = plugin.defineWindow((ctx) => {
     });
 
     follow();
-    task.delay(RETRY_SECONDS, retry);
+    task.delay(POLL_SECONDS, poll);
 });

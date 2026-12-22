@@ -43,21 +43,16 @@ await Effect.runPromise(
   }).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer))),
 )
 
-await build({
-  ...common,
-  entryPoints: { "claude-hook": "dist/claude/main.js" },
-  mainFields: ["module", "main"],
-  banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
-  minifySyntax: true,
-  outdir: "dist",
-})
-
+// Claude Code runs these without node_modules. They share chunks so each does not carry its own copy of Effect.
 await build({
   ...common,
   entryPoints: {
+    "claude-hook": "dist/claude/main.js",
     "claude-control": "dist/claude/control.js",
     "claude-history-worker": "dist/claude/history-worker.js",
   },
+  splitting: true,
+  chunkNames: "claude-shared-[hash]",
   mainFields: ["module", "main"],
   banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
   minifySyntax: true,

@@ -120,7 +120,7 @@ describe.skipIf(process.platform === "win32")("read-only history path preflight"
     yield* fs.writeFileString(database, "", { mode: 0o600 })
     yield* fs.writeFileString(metadata, "partial", { mode: 0o600 })
 
-    if (kind === "global-root") yield* fs.chmod(root, 0o755)
+    if (kind === "global-root") yield* fs.chmod(root, 0o775)
 
     if (kind === "metrics-directory") yield* fs.chmod(metrics, 0o755)
 
@@ -137,7 +137,7 @@ describe.skipIf(process.platform === "win32")("read-only history path preflight"
 
     const before = yield* historyNative.lstat(metadata)
     const files = readonlyFiles()
-    expect(yield* checkClaudeHistorySetup({ configPath: join(root, "jevvy.jsonc") }, createHistoryFiles(files).preflightHistoryStore)).toContain("not private")
+    expect(yield* checkClaudeHistorySetup({ configPath: join(root, "jevvy.jsonc") }, createHistoryFiles(files).preflightHistoryStore)).toContain("another user could change or read its files")
     const after = yield* historyNative.lstat(metadata)
     expect([after.ino, after.mode, after.size, after.mtimeMs]).toEqual([before.ino, before.mode, before.size, before.mtimeMs])
     expect(files.open).not.toHaveBeenCalled()

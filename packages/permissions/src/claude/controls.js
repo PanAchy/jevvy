@@ -1,9 +1,9 @@
 import { Clock, Duration, Effect, Layer, ManagedRuntime, Scheduler, Schema } from "effect"
 import { ReviewPresentation, ReviewPresentationError } from "../review-presentation.ts"
-import { ReviewSnapshot } from "../review-state.ts"
+import { inactiveReason, ReviewStatus } from "../review-state.ts"
 
 const decodeState = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({
-  ...ReviewSnapshot.fields,
+  status: ReviewStatus,
   transcriptNotes: Schema.optionalKey(Schema.Boolean),
 })))
 
@@ -73,7 +73,7 @@ export function register(on) {
   const remember = (current) => {
     transcriptNotes = current.transcriptNotes === true
 
-    return { enabled: current.enabled }
+    return current.status
   }
 
   on("session.start", async ($, event, next) => {
@@ -106,12 +106,14 @@ export function register(on) {
 
     return next(event)
   })
-  on("command.run", { command: "jevvy" }, async () => {
+  on("command.run", { command: "jevvy" }, async ($) => {
     const current = runtime
 
     if (current !== undefined) await current.runPromise(Effect.gen(function*() {
       const presentation = yield* ReviewPresentation
-      yield* presentation.toggle
+      const status = yield* presentation.toggle
+
+      if (status !== undefined && inactiveReason(status) === undefined) $.ui.toast(`Jevvy ${status.enabled ? "enabled" : "disabled"}`)
     }), runOptions)
 
     return {}

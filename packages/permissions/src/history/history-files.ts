@@ -26,6 +26,10 @@ const historyFileLimits = {
 
 export const historyFileNames = Object.keys(historyFileLimits)
 
+/** Others may list the configuration folder, but only its owner may replace what is in it. */
+const ownedDirectory = (info: Stats): boolean =>
+  info.isDirectory() && info.uid === process.getuid?.() && (info.mode & 0o022) === 0
+
 const privateJournalSnapshot = (info: Stats): boolean =>
   privateFileMetadata(info, historyFileLimits["history.sqlite-journal"]) && (info.nlink === 0 || info.nlink === 1)
 
@@ -145,7 +149,7 @@ export const createHistoryFiles = (files: HistoryNative, platform = process.plat
 
     const parentInfo = yield* files.lstat(parent)
 
-    if (!privateDirectory(parentInfo)) return yield* new HistoryStorageError({ kind: "unsafe-path" })
+    if (!ownedDirectory(parentInfo)) return yield* new HistoryStorageError({ kind: "unsafe-path" })
 
     return join(parent, "metrics")
   })

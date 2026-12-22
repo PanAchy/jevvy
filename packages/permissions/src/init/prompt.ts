@@ -334,7 +334,7 @@ export const layaNextSteps = (result: InitResult): string => {
 
   if (result.harnesses.includes("opencode")) {
     steps.push(
-      "Restart OpenCode after saving the policy (shared service: opencode service restart).",
+      "Restart OpenCode to load Jevvy (shared service: opencode service restart).",
       "Check plugin status: jevvy.permissions must be active.",
     )
   }

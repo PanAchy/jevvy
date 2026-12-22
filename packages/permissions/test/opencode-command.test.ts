@@ -17,7 +17,7 @@ describe("OpenCode review command", () => {
     it.effect(`confirms ${enabled ? "enabled" : "disabled"} without waking the model`, () => Effect.gen(function*() {
       const notices: object[] = []
 
-      const command = createReviewCommand(Effect.succeed({ enabled }), {
+      const command = createReviewCommand(Effect.succeed({ changed: true, status: { enabled } }), {
         synthetic: (input) => Effect.sync(() => {
           notices.push(input)
 
@@ -30,7 +30,7 @@ describe("OpenCode review command", () => {
             time: { created: DateTime.makeUnsafe(0) },
           })
         }),
-      }, Effect.undefined)
+      })
 
       expect(command.name).toBe("jevvy")
       yield* command.execute(invocation)
@@ -46,7 +46,7 @@ describe("OpenCode review command", () => {
   it.effect("does not publish a success notice when persistence fails", () => Effect.gen(function*() {
     const command = createReviewCommand(Effect.fail(new ReviewControlError({ operation: "write" })), {
       synthetic: () => Effect.die("Confirmation must not run"),
-    }, Effect.undefined)
+    })
 
     expect(yield* command.execute(invocation).pipe(Effect.flip)).toMatchObject({
       message: "Could not update Jevvy's global configuration. Check that it is writable and try again.",
@@ -54,24 +54,30 @@ describe("OpenCode review command", () => {
   }))
 
   it.effect("distinguishes a persisted toggle from a failed confirmation", () => Effect.gen(function*() {
-    const command = createReviewCommand(Effect.succeed({ enabled: false }), {
+    const command = createReviewCommand(Effect.succeed({ changed: true, status: { enabled: false } }), {
       synthetic: () => Effect.fail("unavailable"),
-    }, Effect.undefined)
+    })
 
     expect(yield* command.execute(invocation).pipe(Effect.flip)).toMatchObject({
       message: "Jevvy disabled, but OpenCode could not record the confirmation. Do not repeat /jevvy unless you want to toggle again.",
     })
   }))
 
-  it.effect("includes setup diagnostics when enabling an unavailable reviewer", () => Effect.gen(function*() {
-    const command = createReviewCommand(Effect.succeed({ enabled: true }), {
+  it.effect.each([
+    [{ changed: true, status: { enabled: true, problem: "Configure a provider first." } }, "Jevvy enabled. Configure a provider first."],
+    [{ changed: false, status: { enabled: true, problem: "Configure a provider first." } }, "Configure a provider first."],
+    [{ changed: false, status: { enabled: true, idle: "Nothing to review." } }, "Nothing to review."],
+    [{ changed: true, status: { enabled: true, warning: "History is unavailable." } }, "Jevvy enabled. History is unavailable."],
+  ] as const)("explains %j", ([result, expected]) => Effect.gen(function*() {
+    const command = createReviewCommand(Effect.succeed(result), {
       synthetic: (input) => {
-        expect(input.description).toBe("Jevvy enabled. Configure a provider first.")
+        expect(input.text).toBe(expected)
+        expect(input.description).toBe(expected)
         expect(input.resume).toBe(false)
 
         return Effect.fail("recording checked")
       },
-    }, Effect.succeed("Configure a provider first."))
+    })
 
     yield* command.execute(invocation).pipe(Effect.flip)
   }))
