@@ -21,7 +21,7 @@ packages/core/                 private provider-neutral judgment module
   src/custom                   user-configured System One endpoint
 packages/permissions/          public `@jevvy/permissions` product
   src/config                   global provider credentials and permission policy
-  src/init                     setup planning, secure config writes, and harness installation
+  src/init                     setup and removal planning, secure config writes, and harness installation
   src/questions                shipped inquiries and thresholds
   src/engine                   ask/allow policy, timeout, and process cache
   src/claude/evaluate          Claude Code hook input and output mapping

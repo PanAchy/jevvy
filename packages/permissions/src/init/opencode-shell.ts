@@ -3,13 +3,11 @@ import * as FileSystem from "effect/FileSystem"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
-import * as Stream from "effect/Stream"
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { applyEdits, modify, parse } from "jsonc-parser"
 import type { ParseError } from "jsonc-parser"
 import { Rule, lastShellCatchAll, shellReviewMode, specificShellRules } from "../opencode/ask-rule.ts"
 import type { ShellReviewMode } from "../opencode/ask-rule.ts"
-import { harnessCommand } from "./harness-command.ts"
+import { readHarness } from "./harness-command.ts"
 
 const SHELL_ASK = { action: "shell", resource: "*", effect: "ask" } as const
 
@@ -17,19 +15,12 @@ const Agents = Schema.fromJsonString(Schema.Array(Schema.Struct({ id: Schema.Str
 
 const OpenCodeConfig = Schema.Struct({ permissions: Schema.optionalKey(Schema.Array(Rule)) })
 
-const runOpenCode = Effect.fn("Init.runOpenCode")(function*(args: readonly string[]) {
-  const fs = yield* FileSystem.FileSystem
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  // An empty directory keeps the current project's rules out of the answer.
-  const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "jevvy-init-" })
-  const handle = yield* spawner.spawn(harnessCommand("opencode", args, { cwd }))
+const runOpenCode = (args: readonly string[]) => readHarness("opencode", args)
 
-  const output = yield* Effect.all({
-    code: handle.exitCode, stdout: Stream.mkString(Stream.decodeText(handle.stdout)), stderr: Stream.runDrain(handle.stderr),
-  }, { concurrency: "unbounded" })
-
-  return output.code === 0 ? output.stdout : undefined
-}, Effect.scoped, Effect.timeout("15 seconds"), Effect.option, Effect.map(Option.flatMap(Option.fromUndefinedOr)))
+/** OpenCode's global configuration directory. `None` means OpenCode could not say. */
+export const opencodeConfigDirectory = runOpenCode(["debug", "paths"]).pipe(
+  Effect.map(Option.flatMap((output) => Option.fromUndefinedOr(output.match(/^config\s+(.+?)\s*$/m)?.[1]))),
+)
 
 const readShellRules = Effect.fn("Init.readShellRules")(function*() {
   const output = yield* runOpenCode(["debug", "agents", "--standalone"])
@@ -48,10 +39,12 @@ export const inspectShellReview = Effect.fn("Init.inspectShellReview")(function*
   return Option.getOrUndefined(Option.map(rules, (value): ShellReviewMode => shellReviewMode(value, nominated)))
 })
 
+const keptSpecificRules = (before: readonly Rule[], after: readonly Rule[]): boolean =>
+  JSON.stringify(specificShellRules(after)) === JSON.stringify(specificShellRules(before))
+
 /** True when shell asks now reach Jevvy and every specific shell rule still applies. */
 export const addedOnlyShellAsk = (before: readonly Rule[], after: readonly Rule[]): boolean =>
-  shellReviewMode(after, []) === "reviewed"
-  && JSON.stringify(specificShellRules(after)) === JSON.stringify(specificShellRules(before))
+  shellReviewMode(after, []) === "reviewed" && keptSpecificRules(before, after)
 
 export const addShellAsk = (raw: string): string | undefined => {
   const errors: ParseError[] = []
@@ -70,37 +63,69 @@ export const addShellAsk = (raw: string): string | undefined => {
   return applyEdits(raw, modify(raw, ["permissions", index], SHELL_ASK, { formattingOptions, isArrayInsertion: true }))
 }
 
-/** Adds the shell ask rule to OpenCode's global config, and restores the file if any other shell rule would change. */
-export const enableShellReview = Effect.fn("Init.enableShellReview")(function*() {
+/** Removes the rule `init` adds. `undefined` means the config does not contain it. */
+export const removeShellAsk = (raw: string): string | undefined => {
+  const errors: ParseError[] = []
+  const document = Schema.decodeUnknownOption(OpenCodeConfig)(parse(raw, errors, { allowTrailingComma: true }))
+
+  if (errors.length > 0 || Option.isNone(document)) return undefined
+
+  const index = (document.value.permissions ?? []).reduce((last, rule, position) =>
+    rule.action === SHELL_ASK.action && rule.resource === SHELL_ASK.resource && rule.effect === SHELL_ASK.effect ? position : last, -1)
+
+  return index < 0 ? undefined : applyEdits(raw, modify(raw, ["permissions", index], undefined, {}))
+}
+
+const globalConfigFile = Effect.fn("Init.opencodeConfigFile")(function*() {
   const fs = yield* FileSystem.FileSystem
   const paths = yield* Path.Path
-  const output = yield* runOpenCode(["debug", "paths"])
-  const directory = Option.getOrUndefined(output)?.match(/^config\s+(.+?)\s*$/m)?.[1]
+  const directory = yield* opencodeConfigDirectory
 
-  const before = yield* readShellRules()
-
-  if (directory === undefined || Option.isNone(before)) return false
+  if (Option.isNone(directory)) return undefined
 
   for (const name of ["opencode.json", "opencode.jsonc"]) {
-    const file = paths.join(directory, name)
+    const file = paths.join(directory.value, name)
 
-    if (!(yield* fs.exists(file))) continue
-
-    const original = yield* fs.readFileString(file)
-    const updated = addShellAsk(original)
-
-    if (updated === undefined) return false
-
-    yield* fs.writeFileString(file, updated)
-
-    const after = yield* readShellRules()
-
-    if (Option.isSome(after) && addedOnlyShellAsk(before.value, after.value)) return true
-
-    yield* fs.writeFileString(file, original)
-
-    return false
+    if (yield* fs.exists(file)) return file
   }
 
+  return undefined
+})
+
+/** Edits OpenCode's global config, and restores it unless OpenCode's effective rules changed as intended. */
+const editShellRules = Effect.fn("Init.editShellRules")(function*(
+  edit: (raw: string) => string | undefined,
+  intended: (before: readonly Rule[], after: readonly Rule[]) => boolean,
+) {
+  const fs = yield* FileSystem.FileSystem
+  const file = yield* globalConfigFile()
+  const before = yield* readShellRules()
+
+  if (file === undefined || Option.isNone(before)) return false
+
+  const original = yield* fs.readFileString(file)
+  const updated = edit(original)
+
+  if (updated === undefined) return false
+
+  yield* fs.writeFileString(file, updated)
+
+  const after = yield* readShellRules()
+
+  if (Option.isSome(after) && intended(before.value, after.value)) return true
+
+  yield* fs.writeFileString(file, original)
+
   return false
+}, Effect.orElseSucceed(() => false))
+
+export const enableShellReview = () => editShellRules(addShellAsk, addedOnlyShellAsk)
+
+export const disableShellReview = () => editShellRules(removeShellAsk, keptSpecificRules)
+
+export const hasShellAsk = Effect.fn("Init.hasShellAsk")(function*() {
+  const fs = yield* FileSystem.FileSystem
+  const file = yield* globalConfigFile()
+
+  return file !== undefined && removeShellAsk(yield* fs.readFileString(file)) !== undefined
 }, Effect.orElseSucceed(() => false))

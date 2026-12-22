@@ -24,6 +24,8 @@ const historyFileLimits = {
   "event.schema.json": 65_536,
 }
 
+export const historyFileNames = Object.keys(historyFileLimits)
+
 const privateJournalSnapshot = (info: Stats): boolean =>
   privateFileMetadata(info, historyFileLimits["history.sqlite-journal"]) && (info.nlink === 0 || info.nlink === 1)
 

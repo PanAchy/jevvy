@@ -10,7 +10,7 @@ import type { ParseError } from "jsonc-parser"
 import { CloudflareAccountID, DEFAULT_LAYA_ENDPOINT, DEFAULT_LAYA_MODEL } from "../core.ts"
 import type { CloudflareModel } from "../core.ts"
 import { providerDisplayName, providerSetupChoices } from "../providers.ts"
-import type { InitHarness, InitPlan, InitProvider, InitResult, ShellReviewResult } from "./index.ts"
+import type { InitHarness, InitPlan, InitProvider, InitResult, SavedProvider, ShellReviewResult } from "./index.ts"
 import { transcriptNotesDefault } from "./index.ts"
 import { showInitSection } from "./theme.ts"
 
@@ -56,7 +56,7 @@ type LayaSelectionDraft = {
   apiKey?: Redacted.Redacted<string>
 }
 
-const harnessLabels = {
+export const harnessLabels = {
   opencode: "OpenCode",
   claude: "Claude Code",
 } satisfies Readonly<Record<InitHarness, string>>
@@ -146,7 +146,9 @@ export const layaPromptDefaults = (existing: string | undefined): LayaPromptDefa
   return urlNeedsReentry ? { ...defaults, urlNeedsReentry: true } : defaults
 }
 
-export const showInitCancelled = showInitSection("Jevvy Permissions setup cancelled")
+export const showInitCancelled = Effect.suspend(() => showInitSection("Jevvy Permissions setup cancelled", process.stdin.isTTY
+  ? undefined
+  : "To set up without prompts, use --yes. See npx @jevvy/permissions init --help."))
 
 const validate = (check: (value: string) => string | undefined) => (value: string): Effect.Effect<string, string> => {
   const error = check(value)
@@ -297,7 +299,9 @@ const displayEndpoint = (value: string): string => {
   return `${endpoint.origin}${endpoint.pathname}`
 }
 
-const providerDetails = (provider: InitProvider): string[] => {
+const providerDetails = (provider: InitProvider | SavedProvider): string[] => {
+  if ("saved" in provider) return ["Provider settings: kept as saved"]
+
   if (provider.provider === "cloudflare") return [`Model: ${provider.model} (uncalibrated)`]
 
   if (provider.provider === "laya") {
@@ -311,8 +315,8 @@ const providerDetails = (provider: InitProvider): string[] => {
   return []
 }
 
-const planProviderLabel = (provider: InitProvider): string =>
-  provider.provider === "laya"
+const planProviderLabel = (provider: InitProvider | SavedProvider): string =>
+  provider.provider === "laya" && !("saved" in provider)
     ? `Laya (${provider.model ?? DEFAULT_LAYA_MODEL})`
     : providerDisplayName(provider.provider)
 
@@ -320,7 +324,7 @@ export const initPlanSummary = (plan: InitPlan, configPath: string): string => [
   `${planProviderLabel(plan.provider)} for ${plan.harnesses.map((harness) => harnessLabels[harness]).join(" + ")}`,
   `Config: ${configPath}`,
   ...providerDetails(plan.provider),
-  ...(plan.provider.apiKey !== undefined
+  ...(!("saved" in plan.provider) && plan.provider.apiKey !== undefined
     ? [plan.provider.provider === "microsoft" ? "Azure API key: saved in private config" : "Bearer key: saved in private config"]
     : []),
   ...(plan.transcriptNotes === undefined ? [] : [`Transcript notes: ${plan.transcriptNotes ? "on" : "off"}`]),
@@ -347,7 +351,7 @@ export const layaNextSteps = (result: InitResult): string => {
 export const opencodeNextSteps = (shellReview: ShellReviewResult = "unknown"): string => {
   if (shellReview === "reviewed") return "Restart OpenCode to start reviewing shell commands."
 
-  if (shellReview === "never-asks") return "OpenCode still runs shell commands without asking, so Jevvy stays idle there. Run this setup again to change that."
+  if (shellReview === "never-asks") return "OpenCode still runs shell commands without asking, so Jevvy stays idle there. Run this setup again and say yes, or add --shell-ask, to change that."
 
   if (shellReview === "blocked") return "Your OpenCode rules block shell commands, so Jevvy stays idle there."
 
@@ -373,6 +377,19 @@ export const confirmShellReview = Effect.gen(function*() {
   return yield* Controls.confirm({ message: "Have OpenCode ask, so Jevvy can check commands first?", initial: false })
 })
 
+export const showInitPlan = Effect.fn("Init.showPlan")(function*(plan: InitPlan, configPath: string) {
+  const { provider } = plan.provider
+  yield* showInitSection("Review setup", initPlanSummary(plan, configPath))
+
+  if (provider === "laya") {
+    yield* showInitSection("Laya policy", "Laya needs a checkpoint-specific policy; without one, auto-approval stays off.")
+  }
+
+  if (provider === "openai" || provider === "microsoft" || provider === "cloudflare") {
+    yield* showInitSection("Model calibration", decisionModelCalibrationWarning)
+  }
+})
+
 export const promptInitPlan = Effect.fn("Init.promptPlan")(function*(configPath: string, existing?: string) {
   yield* showInitSection("Set up Jevvy Permissions", "Choose your coding agents and provider.\nCtrl+C cancels a prompt.")
 
@@ -391,15 +408,7 @@ export const promptInitPlan = Effect.fn("Init.promptPlan")(function*(configPath:
   })
 
   const plan = { harnesses, provider, transcriptNotes }
-  yield* showInitSection("Review setup", initPlanSummary(plan, configPath))
-
-  if (provider.provider === "laya") {
-    yield* showInitSection("Laya policy", "Laya needs a checkpoint-specific policy; without one, auto-approval stays off.")
-  }
-
-  if (provider.provider === "openai" || provider.provider === "microsoft" || provider.provider === "cloudflare") {
-    yield* showInitSection("Model calibration", decisionModelCalibrationWarning)
-  }
+  yield* showInitPlan(plan, configPath)
 
   const accepted = yield* Controls.confirm({
     message: "Save config and install integrations?",
