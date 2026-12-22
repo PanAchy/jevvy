@@ -89,7 +89,7 @@ const services = {
       if (method === "toggle") {
         server.toggles++
 
-        if (!server.failing) server.output = { enabled: !server.output.enabled }
+        if (!server.failing && server.toggle !== false) server.output = { enabled: !server.output.enabled }
       } else {
         ensure(method === "get", "GUI called an unknown RPC method")
         server.reads++
@@ -184,19 +184,26 @@ ensure(color(b) === "text-weak" && render(b).props.help === "Configure a provide
 const problemReads = b.reads
 await until(() => b.reads > problemReads + 1, "GUI did not retry after a setup problem")
 ensure(toasts.length === 1, "GUI repeated the same setup problem")
-b.output = { enabled: true, idle: true }
+b.output = { enabled: true, idle: "There is nothing to review." }
 await until(() => render(b).props.help.includes("nothing to review"), "GUI did not explain an idle setup")
 ensure(color(b) === "text-weak", "Idle GUI status must be neutral")
 b.output = { enabled: true }
 await until(() => color(b) === "status-success", "GUI did not recover without an event")
 
-const settledReads = b.reads
-await new Promise((done) => setTimeout(done, 150))
-ensure(b.reads === settledReads, "GUI kept polling a known status")
+b.output = { enabled: true, idle: "There is nothing to review." }
+await until(() => color(b) === "text-weak", "GUI missed a configuration change that sent no event")
+const toastsBeforeAsking = toasts.length
+b.toggle = false
+render(b).props.onPress()
+await until(() => toasts.length === toastsBeforeAsking + 1, "GUI press did not explain a neutral indicator")
+ensure(toasts.at(-1).description === "There is nothing to review.", "GUI press gave the wrong reason")
+b.toggle = true
+b.output = { enabled: true }
+await until(() => color(b) === "status-success", "GUI did not follow a recovered setup")
 
 b.failing = true
 commands[0].run()
-await until(() => toasts.length === 2, "GUI hid a failed toggle")
+await until(() => toasts.length === toastsBeforeAsking + 2, "GUI hid a failed toggle")
 ensure(color(b) === "text-weak", "GUI must not guess the status after a failed toggle")
 b.failing = false
 await until(() => color(b) === "status-success", "GUI did not recover from a failed toggle")

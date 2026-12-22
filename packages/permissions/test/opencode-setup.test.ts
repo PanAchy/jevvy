@@ -10,7 +10,7 @@ describe("OpenCode setup guidance", () => {
     const path = "/home/user/.config/jevvy/jevvy.jsonc"
 
     expect(missingConfigurationMessage(path)).toBe(
-      `Jevvy cannot start because no provider is configured. Run "npx @jevvy/permissions init", or create ${path} manually. OpenCode's remaining permission flow remains unchanged.`,
+      `Jevvy is not reviewing commands because no provider is configured. Run "npx @jevvy/permissions init", or create ${path}. OpenCode permissions are unchanged.`,
     )
   })
 
@@ -21,8 +21,8 @@ describe("OpenCode setup guidance", () => {
     )
 
     expect(message).toContain("Laya requires providers.laya.policy with matching checkpoint and questions")
-    expect(message).toContain("Fix the file before enabling auto-approval")
-    expect(message).toContain("OpenCode's remaining permission flow remains unchanged")
+    expect(message).toContain("Jevvy starts reviewing once the file is fixed")
+    expect(message).toContain("OpenCode permissions are unchanged")
     expect(message).not.toContain("run \"npx @jevvy/permissions init\"")
   })
 
@@ -38,7 +38,7 @@ describe("OpenCode setup guidance", () => {
     expect(message).toContain(environment)
     expect(message).toContain(config)
     expect(message).toContain("npx @jevvy/permissions init")
-    expect(message).toContain("OpenCode's remaining permission flow remains unchanged")
+    expect(message).toContain("OpenCode permissions are unchanged")
     expect(message).not.toContain("opencode auth login")
   })
 })

@@ -2,11 +2,11 @@
 
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { withPermissionSmoke } from "./opencode-permission-smoke.mjs"
-import { verifyControlCommand } from "./opencode-control-smoke.mjs"
+import { verifyControlToggle, verifyIdleControl, verifyLiveSetup } from "./opencode-control-smoke.mjs"
 import { captureHistoryFailure, prepareHistoryTrace } from "./history-smoke-evidence.mjs"
 import { checkHistoryCoverage, inspectHistory, loadHistoryCodec, readHistoryTrace, requirePositiveHookHistory } from "./history-smoke-contract.mjs"
 
@@ -203,9 +203,7 @@ const inspectPlugin = async (port, expectedProblem, exercise) => {
   }
 }
 
-await inspectPlugin(4096, "npx @jevvy/permissions init")
-
-writeFileSync(join(root, "jevvy.jsonc"), `${JSON.stringify({
+const finishSetup = () => writeFileSync(join(root, "jevvy.jsonc"), `${JSON.stringify({
   provider: "custom",
   providers: {
     custom: {
@@ -215,7 +213,17 @@ writeFileSync(join(root, "jevvy.jsonc"), `${JSON.stringify({
   },
 }, null, 2)}\n`, { mode: 0o600 })
 
-await inspectPlugin(4097, undefined, (api) => verifyControlCommand(api, project))
+await inspectPlugin(4096, "npx @jevvy/permissions init", (api) => verifyLiveSetup(api, project, finishSetup))
+await inspectPlugin(4097, undefined, (api) => verifyIdleControl(api, project))
+
+const projectConfig = readFileSync(join(project, "opencode.jsonc"), "utf8")
+
+writeFileSync(join(project, "opencode.jsonc"), `${JSON.stringify({
+  ...JSON.parse(projectConfig),
+  permissions: [{ action: "shell", resource: "*", effect: "ask" }],
+}, null, 2)}\n`)
+await inspectPlugin(4097, undefined, (api) => verifyControlToggle(api, project))
+writeFileSync(join(project, "opencode.jsonc"), projectConfig)
 
 writeFileSync(join(root, "jevvy.jsonc"), `${JSON.stringify({
   provider: "laya",

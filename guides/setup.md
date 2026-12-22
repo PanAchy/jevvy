@@ -4,7 +4,7 @@ Use `npx @jevvy/permissions init` for the guided path. This page covers setup wi
 
 ## Update or change settings
 
-Run `npx @jevvy/permissions init` again. It updates Jevvy in the hosts you select, offers to keep your saved provider settings, and replaces an older pinned OpenCode version. Restart each host afterwards.
+Run `npx @jevvy/permissions init` again. It updates Jevvy in the hosts you select, offers to keep your saved provider settings, and replaces an older pinned OpenCode version. Restart each host after an update. Settings changes apply without a restart.
 
 ## Without prompts
 

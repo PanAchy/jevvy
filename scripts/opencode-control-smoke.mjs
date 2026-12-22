@@ -1,39 +1,63 @@
-export const verifyControlCommand = async (api, directory) => {
+const statusPath = (directory) => `/api/rpc/jevvy.permissions.control/get?location[directory]=${encodeURIComponent(directory)}`
+
+const createSession = async (api, directory) => {
+  const session = await api("POST", "/api/session", { title: "Jevvy native command smoke", location: { directory } })
+
+  return session.data.id
+}
+
+const runJevvyCommand = async (api, id) => {
+  await api("POST", `/api/session/${id}/command`, { name: "jevvy", text: "" })
+  const pending = await api("GET", `/api/session/${id}/inbox`)
+  const last = pending.data.at(-1)
+
+  if (last?.type !== "synthetic") throw new Error("Native /jevvy did not record an answer")
+
+  const context = await api("GET", `/api/session/${id}/context`)
+
+  if (context.data.some((message) => message.type === "assistant" || message.type === "idle")) {
+    throw new Error("Native /jevvy unexpectedly started a model turn")
+  }
+
+  return last.payload.description
+}
+
+/** Expects OpenCode's default rules, which never ask about shell commands. */
+export const verifyIdleControl = async (api, directory) => {
   const commands = await api("GET", `/api/command?location[directory]=${encodeURIComponent(directory)}`)
 
   if (commands.data.filter((entry) => entry.name === "jevvy").length !== 1) {
     throw new Error("Native /jevvy must be registered exactly once")
   }
 
-  const session = await api("POST", "/api/session", {
-    title: "Jevvy native command smoke",
-    location: { directory },
-  })
+  const description = await runJevvyCommand(api, await createSession(api, directory))
+  const status = await api("POST", statusPath(directory), {})
 
-  const control = `/api/rpc/jevvy.permissions.control/get?location[directory]=${encodeURIComponent(directory)}`
+  if (!description.includes("without asking") || status.output.enabled !== true || !status.output.idle?.includes("without asking")) {
+    throw new Error(`Jevvy did not explain that it has nothing to review: ${JSON.stringify({ description, status })}`)
+  }
+}
+
+/** Expects a rule that asks about shell commands. */
+export const verifyControlToggle = async (api, directory) => {
+  const session = await createSession(api, directory)
 
   for (const enabled of [false, true]) {
-    await api("POST", `/api/session/${session.data.id}/command`, { name: "jevvy", text: "" })
-    const status = await api("POST", control, {})
+    const description = await runJevvyCommand(api, session)
+    const status = await api("POST", statusPath(directory), {})
 
-    if (status.output.enabled !== enabled) throw new Error("Native /jevvy did not persist the expected state")
+    if (status.output.enabled !== enabled || status.output.idle !== undefined) throw new Error("Native /jevvy did not persist the expected state")
 
-    // This project uses OpenCode's default rules, which never ask about shell commands.
-    if (status.output.idle !== true) throw new Error("Jevvy did not report that it has nothing to review")
+    if (description !== `Jevvy ${enabled ? "enabled" : "disabled"}`) throw new Error("Native /jevvy did not confirm its persisted state")
+  }
+}
 
-    const pending = await api("GET", `/api/session/${session.data.id}/inbox`)
-    const last = pending.data.at(-1)
-    const description = `Jevvy ${enabled ? "enabled" : "disabled"}`
+/** Finishes setup while the server runs. */
+export const verifyLiveSetup = async (api, directory, finishSetup) => {
+  finishSetup()
+  const status = await api("POST", statusPath(directory), {})
 
-    if (last?.type !== "synthetic" || !last.payload.description.startsWith(description)
-      || last.payload.text.includes("without asking") !== enabled) {
-      throw new Error("Native /jevvy did not record its persisted state")
-    }
-
-    const context = await api("GET", `/api/session/${session.data.id}/context`)
-
-    if (context.data.some((message) => message.type === "assistant" || message.type === "idle")) {
-      throw new Error("Native /jevvy unexpectedly started a model turn")
-    }
+  if (status.output.problem !== undefined || status.output.enabled !== true) {
+    throw new Error(`Jevvy needs a restart to notice finished setup: ${JSON.stringify(status)}`)
   }
 }

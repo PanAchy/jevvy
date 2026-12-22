@@ -15,18 +15,21 @@ export const idleMessage = (mode: ShellReviewMode): string | undefined => {
   return undefined
 }
 
+export const unreadableConfigurationMessage = (configPath: string): string =>
+  `Jevvy could not read ${configPath}. Check that you can read the file and that it is valid.`
+
 export const missingConfigurationMessage = (configPath: string): string =>
-  `Jevvy cannot start because no provider is configured. Run "npx @jevvy/permissions init", or create ${configPath} manually. OpenCode's remaining permission flow remains unchanged.`
+  `Jevvy is not reviewing commands because no provider is configured. Run "npx @jevvy/permissions init", or create ${configPath}. OpenCode permissions are unchanged.`
 
 export const invalidConfigurationMessage = (configPath: string, detail: string): string =>
-  `Jevvy cannot start because ${configPath} is invalid: ${detail}. Fix the file before enabling auto-approval. OpenCode's remaining permission flow remains unchanged.`
+  `Jevvy is not reviewing commands because ${configPath} is invalid: ${detail}. Jevvy starts reviewing once the file is fixed. OpenCode permissions are unchanged.`
 
 export const missingCredentialMessage = (provider: BuiltInProvider, configPath: string): string =>
-  `${providerDisplayName(provider)} has no credential. Set ${providerApiKeyEnvironment(provider)}, add providers.${provider}.apiKey to ${configPath}, or run "npx @jevvy/permissions init". OpenCode's remaining permission flow remains unchanged.`
+  `${providerDisplayName(provider)} has no credential. Set ${providerApiKeyEnvironment(provider)}, add providers.${provider}.apiKey to ${configPath}, or run "npx @jevvy/permissions init". OpenCode permissions are unchanged.`
 
 export const missingOpenCodeCredentialMessage = (
   provider: BuiltInProvider,
   integrationID: string,
   configPath: string,
 ): string =>
-  `${providerDisplayName(provider)} has no credential. Jevvy could not read a key from the "${integrationID}" integration in OpenCode. Connect that integration, or add providers.${provider}.apiKey to ${configPath}, or set ${providerApiKeyEnvironment(provider)}. OpenCode's remaining permission flow remains unchanged.`
+  `${providerDisplayName(provider)} has no credential. Jevvy could not read a key from the "${integrationID}" integration in OpenCode. Connect that integration, or add providers.${provider}.apiKey to ${configPath}, or set ${providerApiKeyEnvironment(provider)}. OpenCode permissions are unchanged.`

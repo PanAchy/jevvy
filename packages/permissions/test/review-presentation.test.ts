@@ -2,7 +2,8 @@ import { describe, expect, it } from "@effect/vitest"
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Queue, Scope } from "effect"
 import { TestClock } from "effect/testing"
 import { ReviewPresentation, ReviewPresentationError } from "../src/review-presentation.ts"
-import type { ReviewPresentationHost, ReviewStatus } from "../src/review-presentation.ts"
+import type { ReviewPresentationHost } from "../src/review-presentation.ts"
+import type { ReviewStatus } from "../src/review-state.ts"
 import type { ReviewIndicatorState } from "../src/review-indicator.ts"
 
 const makeDisplay = Effect.fn("Test.makeDisplay")(function*(read: ReviewPresentationHost["read"], toggle: ReviewPresentationHost["toggle"]) {
@@ -28,15 +29,20 @@ const makeDisplay = Effect.fn("Test.makeDisplay")(function*(read: ReviewPresenta
 
 describe("native review presentation", () => {
   it.effect.each([
-    [{ enabled: true, idle: true }, undefined],
-    [{ enabled: false, idle: true }, false],
-    [{ enabled: true }, true],
-  ] as const)("shows %j as %s without reporting a problem", ([status, expected]) => Effect.gen(function*() {
+    [{ enabled: true, problem: "Fix setup" }, undefined, ["Fix setup"], ["Fix setup", "Fix setup"]],
+    [{ enabled: true, idle: "Nothing to review" }, undefined, [], ["Nothing to review"]],
+    [{ enabled: true, warning: "History is off" }, true, ["History is off"], ["History is off", "History is off"]],
+    [{ enabled: false }, false, [], []],
+    [{ enabled: true }, true, [], []],
+  ] as const)("shows %j as %s and always answers a toggle", ([status, expected, unprompted, answered]) => Effect.gen(function*() {
     const display = yield* makeDisplay(Effect.succeed(status), Effect.succeed(status))
+    yield* display.presentation.refresh
+    yield* display.presentation.refresh
+    expect(display.reports).toEqual(unprompted)
     yield* display.presentation.toggle
 
     expect(display.frames.at(-1)?.enabled).toBe(expected)
-    expect(display.reports).toEqual([])
+    expect(display.reports).toEqual(answered)
   }))
 
   it.effect("keeps controls available while initial loading is pending and skips overlapping reads", () => Effect.gen(function*() {
@@ -159,7 +165,7 @@ describe("native review presentation", () => {
   it.effect("deduplicates diagnostics through toggles and reports them again after recovery", () => Effect.gen(function*() {
     let status: ReviewStatus = { enabled: true, problem: "Configure a provider" }
     const display = yield* makeDisplay(Effect.sync(() => status), Effect.succeed({ enabled: false }))
-    yield* Queue.take(display.rendered)
+    yield* display.presentation.refresh
     yield* display.presentation.refresh
     expect(display.reports).toEqual(["Configure a provider"])
     yield* display.presentation.toggle

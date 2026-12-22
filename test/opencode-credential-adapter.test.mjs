@@ -29,7 +29,7 @@ describe("OpenCode credential adapter", () => {
     vi.stubEnv("JEVVY_CONFIG", path)
     vi.stubEnv("OPENROUTER_API_KEY", mode === "environment-key" ? "fixture-env-key" : undefined)
 
-    const { tool, shell, permission, hasPermissionHook, evaluateShell } = createOpenCodeShellFixture()
+    const { tool, shell, permission, evaluateShell } = createOpenCodeShellFixture()
     const active = vi.fn(() => Effect.succeed({ type: "credential", id: "cred_fixture", label: "fixture", method: mode === "oauth" ? "oauth" : "key" }))
 
     const resolve = vi.fn(() => Effect.succeed(mode === "oauth"
@@ -57,7 +57,10 @@ describe("OpenCode credential adapter", () => {
     if (mode === "oauth") {
       expect(active).toHaveBeenCalledExactlyOnceWith("openrouter")
       expect(resolve).not.toHaveBeenCalled()
-      expect(hasPermissionHook()).toBe(false)
+      const pending = { sessionID: "ses_fixture", action: "shell", resources: ["pwd"], effect: "ask", source: { type: "tool", messageID: "msg_fixture", id: "call_fixture" } }
+      yield* evaluateShell(pending, "pwd", directory).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch))
+      expect(pending.effect).toBe("ask")
+      expect(fetch).not.toHaveBeenCalled()
 
       return
     }

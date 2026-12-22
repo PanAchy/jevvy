@@ -10,9 +10,9 @@ import type { PermissionRequest, PermissionReview, PermissionReviewer } from "..
 import { permissionAllowOutput, setupUnavailableOutput } from "../src/claude/evaluate.ts"
 import {
   createClaudeHookHandler as createHandler,
-  invalidClaudeConfigurationMessage,
-  missingClaudeConfigurationMessage,
-  missingClaudeCredentialMessage,
+  invalidClaudeConfiguration,
+  missingClaudeConfiguration,
+  missingClaudeCredential,
 } from "../src/claude/hook.ts"
 import type { ClaudeConfigurationLoader } from "../src/claude/hook.ts"
 
@@ -261,7 +261,7 @@ describe("Claude Code hook process mapping", () => {
   it("explains assisted and manual setup when no provider is configured", () => {
     const path = "/home/user/.config/jevvy/jevvy.jsonc"
 
-    expect(missingClaudeConfigurationMessage(path)).toBe(
+    expect(missingClaudeConfiguration(path).message).toBe(
       `
 ⚠ Jevvy setup required!
 
@@ -274,10 +274,10 @@ Claude Code permissions are unchanged.`,
   })
 
   it("explains an incomplete manual Laya policy without suggesting init would calibrate it", () => {
-    const message = invalidClaudeConfigurationMessage(
+    const message = invalidClaudeConfiguration(
       "/home/user/.config/jevvy/jevvy.jsonc",
       "Laya requires providers.laya.policy with matching checkpoint and questions",
-    )
+    ).message
 
     expect(message).toContain("Laya requires providers.laya.policy with matching checkpoint and questions")
     expect(message).toContain("Fix the file before enabling auto-approval")
@@ -291,7 +291,7 @@ Claude Code permissions are unchanged.`,
     ["openrouter", "OpenRouter", "OPENROUTER_API_KEY", "providers.openrouter.apiKey"],
     ["vercel", "Vercel AI Gateway", "AI_GATEWAY_API_KEY", "providers.vercel.apiKey"],
   ] as const)("explains how Claude Code can configure missing %s credentials", (provider, label, environment, config) => {
-    const message = missingClaudeCredentialMessage(provider, "/home/user/.config/jevvy/jevvy.jsonc")
+    const message = missingClaudeCredential(provider, "/home/user/.config/jevvy/jevvy.jsonc").message
 
     expect(message).toContain(label)
     expect(message).toContain(environment)

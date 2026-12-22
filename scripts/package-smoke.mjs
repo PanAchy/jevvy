@@ -10,6 +10,7 @@ import { dirname, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { runInitSmoke } from "./init-smoke.mjs"
+import { copyClaudePrograms } from "./claude-plugin-tree.mjs"
 
 const repo = dirname(dirname(fileURLToPath(import.meta.url)))
 
@@ -215,10 +216,10 @@ try {
   ensure(!existsSync(join(consumer, "node_modules", "@jevvy", "core")), "private core became a top-level dependency")
   ensure(!existsSync(join(consumer, "node_modules", "@jevvy", "typesafe-runtime")), "private runtime became an installed dependency")
 
-  const standaloneHook = join(temporary, "claude-hook.mjs")
+  const standaloneHook = join(temporary, "claude-hook.js")
 
-  writeFileSync(standaloneHook, readFileSync(claudeBundle))
-  writeFileSync(join(temporary, "claude-history-worker.js"), readFileSync(join(permissionsRoot, "dist", "claude-history-worker.js")))
+  copyClaudePrograms(permissionsRoot, temporary)
+  writeFileSync(join(temporary, "package.json"), '{"type":"module"}')
 
   const hookEnvironment = { ...npmEnvironment, JEVVY_CONFIG: join(temporary, "missing-jevvy.jsonc") }
 

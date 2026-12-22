@@ -39,7 +39,7 @@ const ensure = (condition, message) => {
 const control = (operation, harness = "claude") => {
   const result = spawnSync(process.execPath, [join(root, "dist", "claude-control.js"), operation, harness], {
     encoding: "utf8",
-    env: { ...process.env, JEVVY_CONFIG: config },
+    env: { ...process.env, OPENCODE_API_KEY: "", JEVVY_CONFIG: config },
   })
 
   ensure(result.status === 0, `bundled control failed: ${result.stderr}`)
@@ -97,7 +97,7 @@ const pulse = async (last = false) => {
 }
 
 try {
-  writeFileSync(config, '{"permissions":{"opencode":{"enabled":false}}}', { mode: 0o600 })
+  writeFileSync(config, '{"provider":"custom","providers":{"custom":{"endpoint":"http://127.0.0.1:9/v1/decisions","model":"smoke"}},"permissions":{"opencode":{"enabled":false}}}', { mode: 0o600 })
 
   const context = createContext({
     console, TextEncoder, TextDecoder, AbortController, AbortSignal, URL, URLSearchParams, crypto: globalThis.crypto,
@@ -115,7 +115,8 @@ try {
   ensure(registrations[0]?.name === "jevvy", "native /jevvy was not registered")
   ensure((await badge()).props.color === "green", "existing configurations must start enabled")
   await handlers.get("command.run")($, {}, async (event) => event)
-  ensure(JSON.parse(control("read").stdout).enabled === false, "/jevvy did not persist OFF")
+  ensure(diagnostics.splice(0).join() === "Jevvy disabled", "/jevvy did not confirm OFF")
+  ensure(JSON.parse(control("read").stdout).status.enabled === false, "/jevvy did not persist OFF")
   ensure((await badge()).props.color === "red", "OFF indicator is not red")
   await pulse()
   ensure((await badge()).props.dimColor === true, "indicator did not blink")
@@ -125,6 +126,7 @@ try {
   ensure((await badge()).props.dimColor === false, "indicator did not stop blinking")
   ensure(timers.size === 1, "pulse timer leaked")
   await handlers.get("command.run")($, {}, async (event) => event)
+  ensure(diagnostics.splice(0).join() === "Jevvy enabled", "/jevvy did not confirm ON")
   ensure((await badge()).props.color === "green", "ON indicator is not green")
   ensure(JSON.parse(readFileSync(config, "utf8")).permissions.opencode.enabled === false, "Claude changed OpenCode's setting")
   control("toggle")
@@ -163,7 +165,7 @@ try {
 
   await permission($, request, respond({}))
   ensure(reviews === 0 && forwarded.at(-1) === request, "notes OFF must leave the permission hook path untouched")
-  writeFileSync(config, '{"permissions":{"transcriptNotes":{"enabled":true}}}', { mode: 0o600 })
+  writeFileSync(config, '{"provider":"custom","providers":{"custom":{"endpoint":"http://127.0.0.1:9/v1/decisions","model":"smoke"}},"permissions":{"transcriptNotes":{"enabled":true}}}', { mode: 0o600 })
   await refresh()
   ensure((await permission($, request, respond({}))).decision.behavior === "allow", "a reviewed approval must reach the host")
   ensure(reviews === 1 && forwarded.at(-1).jevvy_reviewed === true, "a noted review must tell the command hook not to review again")
@@ -184,10 +186,20 @@ try {
   }
 
   ensure(logs.length === logged, "a failed noted review must not log")
-  writeFileSync(config, '{"permissions":{"transcriptNotes":{"enabled":true},"claude":{"enabled":false}}}', { mode: 0o600 })
+  writeFileSync(config, '{"provider":"custom","providers":{"custom":{"endpoint":"http://127.0.0.1:9/v1/decisions","model":"smoke"}},"permissions":{"transcriptNotes":{"enabled":true},"claude":{"enabled":false}}}', { mode: 0o600 })
   await refresh()
   await permission($, request, respond({}))
   ensure(forwarded.at(-1) === request, "review OFF must leave the permission hook path untouched")
+  const working = readFileSync(config, "utf8")
+  writeFileSync(config, '{"provider":"zen"}', { mode: 0o600 })
+  await refresh()
+  ensure((await badge()).props.color === "gray", "a missing credential must not look active")
+  ensure(diagnostics.length === 0, "session start already warns about setup, so the indicator must stay quiet")
+  await handlers.get("command.run")($, {}, async (event) => event)
+  ensure(diagnostics.splice(0).join().includes("OPENCODE_API_KEY"), "/jevvy did not explain the setup problem")
+  ensure(readFileSync(config, "utf8") === '{"provider":"zen"}', "/jevvy turned off a review it should have explained")
+  writeFileSync(config, working, { mode: 0o600 })
+  await refresh()
   let finishRead
   delayedRead = new Promise((resolveRead) => { finishRead = resolveRead })
   const entered = new Promise((resolveEntered) => { readEntered = resolveEntered })
@@ -196,7 +208,7 @@ try {
   await entered
   await handlers.get("session.end")($, {}, async (event) => event)
   const renderCount = renders
-  finishRead({ exitCode: 0, stdout: '{"enabled":true}', stderr: "" })
+  finishRead({ exitCode: 0, stdout: '{"status":{"enabled":true}}', stderr: "" })
   await Promise.resolve()
   ensure(timers.size === 0, "native timers survived session end")
   ensure(renders === renderCount, "pending refresh rendered after session end")

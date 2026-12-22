@@ -41,28 +41,26 @@ export interface ClaudeHistoryConfiguration {
 
 export type ClaudeHistoryLoader = (configuration: ClaudeHistoryConfiguration) => Effect.Effect<HistoryObserver | undefined, never, Scope.Scope>
 
-const setupWarning = (summary: string, actions: readonly string[]): string => [
-  "\n⚠ Jevvy setup required!",
-  "",
-  summary,
-  ...actions,
-  "",
-  "Claude Code permissions are unchanged.",
-].join("\n")
+/** `message` is the session start block. `reason` is the same guidance on one line, for a notification. */
+const unavailable = (summary: string, actions: readonly string[]) => ({
+  kind: "unavailable",
+  message: ["\n⚠ Jevvy setup required!", "", summary, ...actions, "", "Claude Code permissions are unchanged."].join("\n"),
+  reason: [summary, ...actions].join(" "),
+} as const)
 
-export const missingClaudeConfigurationMessage = (configPath: string): string =>
-  setupWarning("Auto-approval is off because no provider is configured.", [
+export const missingClaudeConfiguration = (configPath: string) =>
+  unavailable("Auto-approval is off because no provider is configured.", [
     "Run: npx @jevvy/permissions init",
     `Or configure ${configPath} manually.`,
   ])
 
-export const invalidClaudeConfigurationMessage = (configPath: string, detail: string): string =>
-  setupWarning(`Auto-approval is off because ${configPath} is invalid: ${detail}.`, [
+export const invalidClaudeConfiguration = (configPath: string, detail: string) =>
+  unavailable(`Auto-approval is off because ${configPath} is invalid: ${detail}.`, [
     "Fix the file before enabling auto-approval.",
   ])
 
-export const missingClaudeCredentialMessage = (provider: BuiltInProvider, configPath: string): string =>
-  setupWarning(`Auto-approval is off because ${providerDisplayName(provider)} has no credential available to Claude Code.`, [
+export const missingClaudeCredential = (provider: BuiltInProvider, configPath: string) =>
+  unavailable(`Auto-approval is off because ${providerDisplayName(provider)} has no credential available to Claude Code.`, [
     `Set ${providerApiKeyEnvironment(provider)} or add providers.${provider}.apiKey to ${configPath}.`,
     "Or run: npx @jevvy/permissions init",
   ])
@@ -72,14 +70,11 @@ export const loadClaudeConfiguration = Effect.fn("ClaudeCode.loadConfiguration")
   const config = yield* loadJevvyConfig(configPath)
 
   if (config.kind === "invalid") {
-    return {
-      kind: "unavailable",
-      message: invalidClaudeConfigurationMessage(configPath, config.message),
-    } as const
+    return invalidClaudeConfiguration(configPath, config.message)
   }
 
   if (config.kind === "unconfigured") {
-    return { kind: "unavailable", message: missingClaudeConfigurationMessage(configPath) } as const
+    return missingClaudeConfiguration(configPath)
   }
 
   const questions = config.kind === "custom-policy" ? config.questions : defaultApprovalQuestions
@@ -93,28 +88,37 @@ export const loadClaudeConfiguration = Effect.fn("ClaudeCode.loadConfiguration")
   } as const
 })
 
-export const acquireClaudeReviewer = Effect.fn("ClaudeCode.acquireReviewer")(function*(
-  { config, configPath }: Extract<Effect.Success<ReturnType<typeof loadClaudeConfiguration>>, { kind: "configured" }>["configuration"],
-) {
+type ClaudeConfiguration = Extract<Effect.Success<ReturnType<typeof loadClaudeConfiguration>>, { kind: "configured" }>["configuration"]
+
+const connectClaudeProvider = ({ config, configPath }: ClaudeConfiguration) => {
   const selected = createConfiguredProvider(config.selection)
 
-  if (selected === undefined) {
-    if (config.selection.provider === "custom") {
-      return {
-        kind: "unavailable",
-        message: setupWarning(`Auto-approval is off because the custom provider could not be initialized from ${configPath}.`, [
-          "Fix the file, or run: npx @jevvy/permissions init",
-        ]),
-      } as const
-    }
+  if (selected !== undefined) return { kind: "connected", selected } as const
 
-    return {
-      kind: "unavailable",
-      message: missingClaudeCredentialMessage(config.selection.provider, configPath),
-    } as const
+  if (config.selection.provider === "custom") {
+    return unavailable(`Auto-approval is off because the custom provider could not be initialized from ${configPath}.`, [
+      "Fix the file, or run: npx @jevvy/permissions init",
+    ])
   }
 
-  const reviewer = yield* createPermissionReviewer(selected.client, {
+  return missingClaudeCredential(config.selection.provider, configPath)
+}
+
+/** Why Jevvy cannot review Claude Code commands, or undefined when setup is complete. */
+export const findClaudeSetupProblem = Effect.fn("ClaudeCode.findSetupProblem")(function*() {
+  const loaded = yield* loadClaudeConfiguration()
+  const setup = loaded.kind === "configured" ? connectClaudeProvider(loaded.configuration) : loaded
+
+  return setup.kind === "unavailable" ? setup.reason : undefined
+})
+
+export const acquireClaudeReviewer = Effect.fn("ClaudeCode.acquireReviewer")(function*(configuration: ClaudeConfiguration) {
+  const connected = connectClaudeProvider(configuration)
+
+  if (connected.kind === "unavailable") return connected
+  const { config } = configuration
+
+  const reviewer = yield* createPermissionReviewer(connected.selected.client, {
     questions: config.kind === "custom-policy" ? config.questions : undefined,
     timeoutMs: config.timeoutMs,
   })

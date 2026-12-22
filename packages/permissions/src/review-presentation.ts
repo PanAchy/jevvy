@@ -1,13 +1,8 @@
 import { Context, Effect, Layer, Schedule, Schema, Semaphore } from "effect"
 import { createReviewIndicator } from "./review-indicator.ts"
 import type { ReviewIndicatorState } from "./review-indicator.ts"
-
-export interface ReviewStatus {
-  readonly enabled?: boolean
-  readonly problem?: string
-  /** The host never sends Jevvy anything to review. */
-  readonly idle?: boolean
-}
+import { inactiveReason } from "./review-state.ts"
+import type { ReviewStatus } from "./review-state.ts"
 
 export class ReviewPresentationError extends Schema.TaggedError<ReviewPresentationError, { readonly brand: unique symbol }>()("ReviewPresentationError", {
   message: Schema.String,
@@ -22,7 +17,8 @@ export interface ReviewPresentationHost {
 
 export class ReviewPresentation extends Context.Service<ReviewPresentation, {
   readonly refresh: Effect.Effect<void>
-  readonly toggle: Effect.Effect<void>
+  /** The resulting status, or undefined after disposal. */
+  readonly toggle: Effect.Effect<ReviewStatus | undefined>
 }>()("@jevvy/permissions/review-presentation/ReviewPresentation") {
   static readonly layer = (host: ReviewPresentationHost) => Layer.effect(ReviewPresentation, Effect.gen(function*() {
     const mutex = yield* Semaphore.make(1)
@@ -39,7 +35,7 @@ export class ReviewPresentation extends Context.Service<ReviewPresentation, {
     }
 
     const operate = Effect.fn("ReviewPresentation.operate")(function*(operation: "read" | "toggle") {
-      if (disposed) return
+      if (disposed) return undefined
 
       const state = yield* (operation === "toggle" ? Effect.uninterruptible(host.toggle) : host.read).pipe(
         Effect.match({
@@ -48,10 +44,21 @@ export class ReviewPresentation extends Context.Service<ReviewPresentation, {
         }),
       )
 
-      if (disposed) return
-      yield* indicator.update(state.enabled === true && state.idle === true ? undefined : state.enabled)
+      if (disposed) return undefined
+      const inactive = inactiveReason(state)
+      yield* indicator.update(inactive === undefined ? state.enabled : undefined)
 
-      if (operation === "read" || state.problem !== undefined) report(state.problem)
+      // Asking always gets an answer, even one that was shown before.
+      if (operation === "toggle") {
+        const answer = inactive ?? state.warning
+
+        if (answer !== undefined) {
+          reportedProblem = undefined
+          report(answer)
+        }
+      } else report(state.problem ?? state.warning)
+
+      return state
     }, mutex.withPermits(1))
 
     const refresh = Effect.fn("ReviewPresentation.refresh")(function*() {
