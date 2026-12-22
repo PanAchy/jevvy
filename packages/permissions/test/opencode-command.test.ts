@@ -30,7 +30,7 @@ describe("OpenCode review command", () => {
             time: { created: DateTime.makeUnsafe(0) },
           })
         }),
-      }, () => undefined)
+      }, Effect.undefined)
 
       expect(command.name).toBe("jevvy")
       yield* command.execute(invocation)
@@ -46,7 +46,7 @@ describe("OpenCode review command", () => {
   it.effect("does not publish a success notice when persistence fails", () => Effect.gen(function*() {
     const command = createReviewCommand(Effect.fail(new ReviewControlError({ operation: "write" })), {
       synthetic: () => Effect.die("Confirmation must not run"),
-    }, () => undefined)
+    }, Effect.undefined)
 
     expect(yield* command.execute(invocation).pipe(Effect.flip)).toMatchObject({
       message: "Could not update Jevvy's global configuration. Check that it is writable and try again.",
@@ -56,7 +56,7 @@ describe("OpenCode review command", () => {
   it.effect("distinguishes a persisted toggle from a failed confirmation", () => Effect.gen(function*() {
     const command = createReviewCommand(Effect.succeed({ enabled: false }), {
       synthetic: () => Effect.fail("unavailable"),
-    }, () => undefined)
+    }, Effect.undefined)
 
     expect(yield* command.execute(invocation).pipe(Effect.flip)).toMatchObject({
       message: "Jevvy disabled, but OpenCode could not record the confirmation. Do not repeat /jevvy unless you want to toggle again.",
@@ -71,7 +71,7 @@ describe("OpenCode review command", () => {
 
         return Effect.fail("recording checked")
       },
-    }, () => "Configure a provider first.")
+    }, Effect.succeed("Configure a provider first."))
 
     yield* command.execute(invocation).pipe(Effect.flip)
   }))

@@ -395,6 +395,10 @@ export const withPermissionSmoke = async (project, runHost, record = () => undef
     }
 
     assert.deepEqual((await api("GET", "/api/permission/saved")).data, [], "all approvals must remain one-action")
+    const current = await api("POST", `/api/rpc/jevvy.permissions.control/get?location[directory]=${encodeURIComponent(project)}`, {})
+
+    if (current.output.idle !== undefined) throw new Error("Jevvy reported idle although OpenCode sends it shell commands")
+
     const controlPath = `/api/rpc/jevvy.permissions.control/toggle?location[directory]=${encodeURIComponent(project)}`
     assert.equal((await api("POST", controlPath, {})).output.enabled, false)
     const pausedSession = await createSession()

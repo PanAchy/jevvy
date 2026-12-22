@@ -106,6 +106,8 @@ const Config = Schema.Struct({ provider: Schema.Literal("custom"), providers: Sc
   endpoint: Schema.String, model: Schema.String, apiKey: Schema.optionalKey(Schema.String),
 }) }), permissions: Schema.optionalKey(Schema.Struct({ transcriptNotes: Schema.Struct({ enabled: Schema.Boolean }) })) })
 
+const decodeRules = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ permissions: Schema.Array(Schema.Unknown) })))
+
 const decodeCall = Schema.decodeEffect(Schema.fromJsonString(Call))
 
 const decodeConfig = Schema.decodeEffect(Schema.fromJsonString(Config))
@@ -127,6 +129,7 @@ interface Scenario {
   readonly eof?: boolean
   readonly searchProvider?: boolean
   readonly notes?: boolean
+  readonly shellReview?: boolean
 }
 
 const cases: readonly Scenario[] = [
@@ -142,6 +145,8 @@ const cases: readonly Scenario[] = [
   { name: "failed installer", agents: "opencode", installExit: 3, expectedCode: 1 },
   { name: "masked credential", agents: "opencode", key: "fixture-private-key" },
   { name: "EOF during credential entry", agents: "opencode", eof: true },
+  { name: "accept shell review", agents: "opencode", shellReview: true },
+  { name: "decline shell review", agents: "both", shellReview: false },
 ]
 
 const expectedCommands: Readonly<Record<Agents, readonly Call[]>> = {
@@ -164,6 +169,11 @@ const [host, ...args] = process.argv.slice(2)
 appendFileSync(state.calls, JSON.stringify({ host, args }) + "\\n")
 if (args[0] === "--version") {
   console.log(host === "opencode" ? "opencode v" + state.version : "2.1.296")
+  process.exit(0)
+}
+if (args[0] === "debug") {
+  if (args[1] === "paths") console.log("config     " + state.opencode)
+  else console.log(JSON.stringify([{ id: "build", permissions: JSON.parse(readFileSync(state.opencode + "/opencode.json", "utf8")).permissions }]))
   process.exit(0)
 }
 console.log("Fixture installer: " + host)
@@ -199,6 +209,8 @@ const planSteps = (scenario: Scenario, endpoint: string): readonly Step[] => {
 
   if (scenario.override !== undefined) steps.push({ prompt: "Continue with this OpenCode CLI anyway?", input: scenario.override ? "y\r" : "n\r" })
 
+  if (scenario.shellReview !== undefined) steps.push({ prompt: "Have OpenCode ask, so Jevvy can check commands first?", input: scenario.shellReview ? "y\r" : "\r" })
+
   return steps
 }
 
@@ -214,7 +226,12 @@ const runScenario = Effect.fn("SetupSmoke.scenario")(function*(permissionsRoot: 
   yield* fs.makeDirectory(executables, { recursive: true })
   yield* fs.makeDirectory(paths.dirname(config), { recursive: true })
   yield* fs.writeFileString(calls, "")
-  yield* fs.writeFileString(state, JSON.stringify({ calls, version: scenario.version ?? "2.3.0", installExit: scenario.installExit ?? 0 }))
+  const shellAsk = { action: "shell", resource: "*", effect: "ask" }
+  const opencode = paths.join(directory, "opencode config")
+  const rules = scenario.shellReview === undefined ? [shellAsk] : [{ action: "*", resource: "*", effect: "allow" }]
+  yield* fs.makeDirectory(opencode, { recursive: true })
+  yield* fs.writeFileString(paths.join(opencode, "opencode.json"), JSON.stringify({ permissions: rules }))
+  yield* fs.writeFileString(state, JSON.stringify({ calls, opencode, version: scenario.version ?? "2.3.0", installExit: scenario.installExit ?? 0 }))
 
   if (scenario.existing !== undefined) yield* fs.writeFileString(config, scenario.existing)
   const fixture = paths.join(executables, "fake-host.mjs")
@@ -253,7 +270,7 @@ const runScenario = Effect.fn("SetupSmoke.scenario")(function*(permissionsRoot: 
   yield* ensure(result.stderr === "", `${scenario.name}: unexpected stderr ${result.stderr}`)
   const rawCalls = yield* fs.readFileString(calls)
   const recorded = yield* Effect.forEach(rawCalls.trim().split("\n").filter(Boolean), (line) => decodeCall(line), { concurrency: 1 })
-  const installs = recorded.filter(({ args }) => args[0] !== "--version")
+  const installs = recorded.filter(({ args }) => args[0] !== "--version" && args[0] !== "debug")
   const written = yield* fs.exists(config)
 
   if (cancelled || scenario.missing && scenario.agents !== "claude") {
@@ -273,6 +290,9 @@ const runScenario = Effect.fn("SetupSmoke.scenario")(function*(permissionsRoot: 
     if (process.platform !== "win32") yield* ensure(((yield* fs.stat(config)).mode & 0o777) === 0o600, "setup config is not private")
     yield* ensure(JSON.stringify(installs) === JSON.stringify(expectedCommands[scenario.agents]), `${scenario.name}: incorrect installation commands`)
   }
+
+  const { permissions } = yield* decodeRules(yield* fs.readFileString(paths.join(opencode, "opencode.json")))
+  yield* ensure(permissions.length === (scenario.shellReview ? 2 : 1), `${scenario.name}: unexpected OpenCode rules`)
 
   if (scenario.agents === "claude") yield* ensure(!recorded.some(({ host }) => host === "opencode"), "Claude-only setup inspected OpenCode")
 

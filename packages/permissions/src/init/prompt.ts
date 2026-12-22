@@ -10,7 +10,7 @@ import type { ParseError } from "jsonc-parser"
 import { CloudflareAccountID, DEFAULT_LAYA_ENDPOINT, DEFAULT_LAYA_MODEL } from "../core.ts"
 import type { CloudflareModel } from "../core.ts"
 import { providerDisplayName, providerSetupChoices } from "../providers.ts"
-import type { InitHarness, InitPlan, InitProvider, InitResult } from "./index.ts"
+import type { InitHarness, InitPlan, InitProvider, InitResult, ShellReviewResult } from "./index.ts"
 import { transcriptNotesDefault } from "./index.ts"
 import { showInitSection } from "./theme.ts"
 
@@ -344,13 +344,34 @@ export const layaNextSteps = (result: InitResult): string => {
   return steps.join("\n")
 }
 
-export const opencodeNextSteps = (): string => [
-  "To enable shell review, add this rule to OpenCode's permissions before specific shell rules:",
-  '{ "action": "shell", "resource": "*", "effect": "ask" }',
-  "Existing allow and deny stay final; specific asks stay human-only. Last matching rule wins.",
-  "Without this rule, default-allowed shell commands are not reviewed by Jevvy.",
-  "Reload OpenCode after updating permissions.",
-].join("\n")
+export const opencodeNextSteps = (shellReview: ShellReviewResult = "unknown"): string => {
+  if (shellReview === "reviewed") return "Restart OpenCode to start reviewing shell commands."
+
+  if (shellReview === "never-asks") return "OpenCode still runs shell commands without asking, so Jevvy stays idle there. Run this setup again to change that."
+
+  if (shellReview === "blocked") return "Your OpenCode rules block shell commands, so Jevvy stays idle there."
+
+  if (shellReview === "asks-you") {
+    return "Your ask rules all go to you, so Jevvy stays idle there. To let it review some, list them in permissions.reviewAskPatterns.opencode."
+  }
+
+  return [
+    "Setup could not confirm that OpenCode asks about shell commands. If it does not, add this rule to its permissions, before any specific shell rules:",
+    '{ "action": "shell", "resource": "*", "effect": "ask" }',
+    "Then restart OpenCode.",
+  ].join("\n")
+}
+
+export const confirmShellReview = Effect.gen(function*() {
+  yield* showInitSection("OpenCode never asks about shell commands", [
+    "It runs them all, so Jevvy has nothing to review.",
+    "Setup can add this rule to your global OpenCode config:",
+    '{ "action": "shell", "resource": "*", "effect": "ask" }',
+    "Jevvy then approves harmless commands, and OpenCode asks you about the rest. Your specific shell rules still win.",
+  ].join("\n"))
+
+  return yield* Controls.confirm({ message: "Have OpenCode ask, so Jevvy can check commands first?", initial: false })
+})
 
 export const promptInitPlan = Effect.fn("Init.promptPlan")(function*(configPath: string, existing?: string) {
   yield* showInitSection("Set up Jevvy Permissions", "Choose your coding agents and provider.\nCtrl+C cancels a prompt.")
@@ -412,7 +433,7 @@ export const decisionModelCalibrationWarning = "Jevvy's default questions and th
 export const showInitResult = Effect.fn("Init.showResult")(function*(result: InitResult) {
   yield* showInitSection(`Installed Jevvy Permissions in ${result.harnesses.map((harness) => harnessLabels[harness]).join(" + ")}`)
 
-  if (result.harnesses.includes("opencode")) yield* showInitSection("OpenCode permission review", opencodeNextSteps())
+  if (result.harnesses.includes("opencode")) yield* showInitSection("OpenCode permission review", opencodeNextSteps(result.shellReview))
 
   if (result.provider === "laya") {
     yield* showInitSection("Next steps for Laya", layaNextSteps(result))

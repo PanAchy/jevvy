@@ -27,6 +27,18 @@ const makeDisplay = Effect.fn("Test.makeDisplay")(function*(read: ReviewPresenta
 })
 
 describe("native review presentation", () => {
+  it.effect.each([
+    [{ enabled: true, idle: true }, undefined],
+    [{ enabled: false, idle: true }, false],
+    [{ enabled: true }, true],
+  ] as const)("shows %j as %s without reporting a problem", ([status, expected]) => Effect.gen(function*() {
+    const display = yield* makeDisplay(Effect.succeed(status), Effect.succeed(status))
+    yield* display.presentation.toggle
+
+    expect(display.frames.at(-1)?.enabled).toBe(expected)
+    expect(display.reports).toEqual([])
+  }))
+
   it.effect("keeps controls available while initial loading is pending and skips overlapping reads", () => Effect.gen(function*() {
     const entered = yield* Deferred.make<void>()
     const pending = yield* Deferred.make<ReviewStatus>()

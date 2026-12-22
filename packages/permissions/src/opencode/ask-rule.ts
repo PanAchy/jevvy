@@ -1,8 +1,19 @@
-interface Rule {
-  readonly action: string
-  readonly resource: string
-  readonly effect: "allow" | "ask" | "deny"
-}
+import { Schema } from "effect"
+
+export const Rule = Schema.Struct({
+  action: Schema.String,
+  resource: Schema.String,
+  effect: Schema.Literals(["allow", "ask", "deny"]),
+})
+
+export interface Rule extends Schema.Schema.Type<typeof Rule> {}
+
+/**
+ * What OpenCode's rules leave for Jevvy: `reviewed` when some shell asks reach it, `never-asks` when OpenCode
+ * asks about no shell command, `asks-you` when every shell ask is reserved for the user, and `blocked` when
+ * OpenCode denies shell commands and asks about none.
+ */
+export type ShellReviewMode = "reviewed" | "never-asks" | "asks-you" | "blocked"
 
 const matches = (input: string, pattern: string): boolean => {
   const normalized = input.replaceAll("\\", "/")
@@ -37,3 +48,22 @@ export const hasExplicitAsk = (
 
   return false
 })
+
+/** Index of the last rule that matches every shell command, or -1. The last match wins, so no earlier rule applies. */
+export const lastShellCatchAll = (rules: readonly Rule[]): number =>
+  rules.reduce((last, rule, index) => matches("shell", rule.action) && rule.resource === "*" ? index : last, -1)
+
+/** The shell rules that still apply over the last catch-all. */
+export const specificShellRules = (rules: readonly Rule[]): readonly Rule[] =>
+  rules.slice(lastShellCatchAll(rules) + 1).filter((rule) => matches("shell", rule.action))
+
+export const shellReviewMode = (rules: readonly Rule[], reviewAskPatterns: readonly string[]): ShellReviewMode => {
+  const catchAll = lastShellCatchAll(rules)
+
+  const asks = rules.slice(Math.max(0, catchAll))
+    .filter((rule) => rule.effect === "ask" && matches("shell", rule.action))
+
+  if (asks.length === 0) return rules[catchAll]?.effect === "deny" ? "blocked" : "never-asks"
+
+  return asks.some((rule) => isReviewAsk("shell", rule, reviewAskPatterns)) ? "reviewed" : "asks-you"
+}

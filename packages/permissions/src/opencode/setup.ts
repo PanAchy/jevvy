@@ -3,6 +3,17 @@ import {
   providerDisplayName,
 } from "../providers.ts"
 import type { BuiltInProvider } from "../providers.ts"
+import type { ShellReviewMode } from "./ask-rule.ts"
+
+export const idleMessage = (mode: ShellReviewMode): string | undefined => {
+  if (mode === "never-asks") return "OpenCode runs shell commands without asking, so Jevvy has nothing to review. Run npx @jevvy/permissions init to change that."
+
+  if (mode === "asks-you") return "Your OpenCode ask rules all go to you, so Jevvy has nothing to review. List the rules Jevvy may review in permissions.reviewAskPatterns.opencode."
+
+  if (mode === "blocked") return "Your OpenCode rules block shell commands, so Jevvy has nothing to review."
+
+  return undefined
+}
 
 export const missingConfigurationMessage = (configPath: string): string =>
   `Jevvy cannot start because no provider is configured. Run "npx @jevvy/permissions init", or create ${configPath} manually. OpenCode's remaining permission flow remains unchanged.`

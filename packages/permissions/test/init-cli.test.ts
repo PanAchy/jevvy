@@ -23,6 +23,11 @@ import { inspectHarness, opencodeCompatibilityWarning } from "../src/init/prefli
 import { confirmInitWarning, layaPromptDefaults, promptLayaProvider } from "../src/init/prompt.ts"
 import { enter, scriptedTerminal } from "./terminal-fixture.ts"
 
+const shellReviewed = {
+  inspectShellReview: () => Effect.succeed("reviewed" as const),
+  enableShellReview: Effect.succeed(true),
+}
+
 const frontend = <R>(
   prompt: InitFrontend<R>["prompt"],
   events: string[],
@@ -32,6 +37,11 @@ const frontend = <R>(
   showError: (message) => Effect.sync(() => { events.push(`error:${message}`) }),
   showResult: (result) => Effect.sync(() => { events.push(`result:${result.provider}`) }),
   confirmWarning: () => Effect.succeed(false),
+  confirmShellReview: Effect.sync(() => {
+    events.push("ask-shell-review")
+
+    return true
+  }),
   showCancelled: Effect.sync(() => { events.push("cancelled") }),
 })
 
@@ -41,6 +51,7 @@ const planFor = (harnesses: readonly InitHarness[]): InitPlan => ({
 })
 
 const recordingPlatform = (events: string[], overrides: Partial<InitPlatform["Service"]> = {}) => InitPlatform.of({
+  ...shellReviewed,
   readConfig: () => Effect.sync(() => {
     events.push("read")
 
@@ -56,6 +67,12 @@ const recordingPlatform = (events: string[], overrides: Partial<InitPlatform["Se
     events.push("write")
   }),
   installHarness: (harness) => Effect.sync(() => { events.push(`install:${harness}`) }),
+  inspectShellReview: () => Effect.succeed("reviewed"),
+  enableShellReview: Effect.sync(() => {
+    events.push("enable-shell-review")
+
+    return true
+  }),
   ...overrides,
 })
 
@@ -67,6 +84,36 @@ const versionHandle = (version: string) => ChildProcessSpawner.makeHandle({
 })
 
 describe("Jevvy init command", () => {
+  it.effect.each([
+    ["never-asks", ["opencode"], true],
+    ["never-asks", ["claude"], false],
+    ["reviewed", ["opencode"], false],
+    ["asks-you", ["opencode"], false],
+    ["blocked", ["opencode"], false],
+    [undefined, ["opencode"], false],
+  ] as const)("offers the shell ask rule only when OpenCode never asks (%s, %s)", ([mode, harnesses, offered]) => Effect.gen(function*() {
+    const events: string[] = []
+
+    yield* executeInit(frontend(() => Effect.succeed(planFor(harnesses)), events), "preview.jsonc").pipe(
+      Effect.provideService(InitPlatform, recordingPlatform(events, { inspectShellReview: () => Effect.succeed(mode) })),
+    )
+
+    expect(events.includes("ask-shell-review")).toBe(offered)
+    expect(events.includes("enable-shell-review")).toBe(offered)
+  }))
+
+  it.effect("leaves OpenCode's rules alone when the user declines", () => Effect.gen(function*() {
+    const events: string[] = []
+    const ui = { ...frontend(() => Effect.succeed(planFor(["opencode"])), events), confirmShellReview: Effect.succeed(false) }
+
+    yield* executeInit(ui, "preview.jsonc").pipe(
+      Effect.provideService(InitPlatform, recordingPlatform(events, { inspectShellReview: () => Effect.succeed("never-asks") })),
+    )
+
+    expect(events).toContain("install:opencode")
+    expect(events).not.toContain("enable-shell-review")
+  }))
+
   for (const harnesses of [["claude"], ["claude", "opencode"], ["opencode", "claude"]] as const) {
     it.effect(`inspects only selected CLIs in plan order before any mutation (${harnesses.join(", ")})`, () => Effect.gen(function*() {
       const events: string[] = []
@@ -238,6 +285,7 @@ describe("Jevvy init command", () => {
     const events: string[] = []
 
     const platform = Layer.succeed(InitPlatform, InitPlatform.of({
+      ...shellReviewed,
       inspectHarness: () => Effect.die("preflight should not run"),
       readConfig: () => Effect.sync(() => {
         events.push("read")
@@ -265,6 +313,7 @@ describe("Jevvy init command", () => {
     const events: string[] = []
 
     const platform = Layer.succeed(InitPlatform, InitPlatform.of({
+      ...shellReviewed,
       inspectHarness: () => Effect.die("preflight should not run"),
       readConfig: () => new InitError({ operation: "read-config", message: "Jevvy configuration could not be read" }),
       updateConfig: () => Effect.die("updateConfig should not run"),
@@ -281,6 +330,7 @@ describe("Jevvy init command", () => {
     const events: string[] = []
 
     const platform = Layer.succeed(InitPlatform, InitPlatform.of({
+      ...shellReviewed,
       inspectHarness: () => Effect.undefined,
       readConfig: () => Effect.undefined,
       updateConfig: () => new InitError({
@@ -317,6 +367,7 @@ describe("Jevvy init command", () => {
     let written = ""
 
     const platform = Layer.succeed(InitPlatform, InitPlatform.of({
+      ...shellReviewed,
       inspectHarness: () => Effect.undefined,
       readConfig: () => Effect.sync(() => {
         events.push("read")
@@ -367,6 +418,7 @@ describe("Jevvy init command", () => {
     const events: string[] = []
 
     const platform = Layer.succeed(InitPlatform, InitPlatform.of({
+      ...shellReviewed,
       readConfig: () => Effect.undefined,
       inspectHarness: () => Effect.die("preflight should not run"),
       updateConfig: () => Effect.die("updateConfig should not run"),

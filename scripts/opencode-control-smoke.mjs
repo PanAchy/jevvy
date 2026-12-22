@@ -18,11 +18,15 @@ export const verifyControlCommand = async (api, directory) => {
 
     if (status.output.enabled !== enabled) throw new Error("Native /jevvy did not persist the expected state")
 
+    // This project uses OpenCode's default rules, which never ask about shell commands.
+    if (status.output.idle !== true) throw new Error("Jevvy did not report that it has nothing to review")
+
     const pending = await api("GET", `/api/session/${session.data.id}/inbox`)
     const last = pending.data.at(-1)
     const description = `Jevvy ${enabled ? "enabled" : "disabled"}`
 
-    if (last?.type !== "synthetic" || last.payload.description !== description || last.payload.text !== `${description}.`) {
+    if (last?.type !== "synthetic" || !last.payload.description.startsWith(description)
+      || last.payload.text.includes("without asking") !== enabled) {
       throw new Error("Native /jevvy did not record its persisted state")
     }
 

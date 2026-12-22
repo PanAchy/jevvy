@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { hasExplicitAsk } from "../src/opencode/ask-rule.ts"
+import { hasExplicitAsk, shellReviewMode } from "../src/opencode/ask-rule.ts"
 
 describe("OpenCode effective ask rules", () => {
   it("lets the catch-all shell ask reach Jevvy review", () => {
@@ -124,5 +124,23 @@ describe("OpenCode effective ask rules", () => {
     expect(hasExplicitAsk("shell", ["git push"], rules)).toBe(true)
     expect(hasExplicitAsk("shell", ["git push origin main"], rules)).toBe(true)
     expect(hasExplicitAsk("shell", ["git status && git push origin main"], rules)).toBe(false)
+  })
+})
+
+describe("OpenCode shell review mode", () => {
+  const rule = (action: string, resource: string, effect: "allow" | "ask" | "deny") => ({ action, resource, effect })
+  const base = rule("*", "*", "allow")
+
+  it.each([
+    ["the default policy", [base, rule("read", "*.env", "ask")], [], "never-asks"],
+    ["a shell catch-all ask", [base, rule("shell", "*", "ask")], [], "reviewed"],
+    ["an ask overridden by a later allow", [base, rule("shell", "*", "ask"), rule("shell", "*", "allow")], [], "never-asks"],
+    ["a general catch-all ask", [base, rule("*", "*", "ask")], [], "asks-you"],
+    ["a nominated general ask", [base, rule("*", "*", "ask")], ["*"], "reviewed"],
+    ["only a specific ask", [base, rule("shell", "git push *", "ask")], [], "asks-you"],
+    ["a denied shell", [base, rule("shell", "*", "deny")], [], "blocked"],
+    ["no rules", [], [], "never-asks"],
+  ] as const)("reads %s", (_name, rules, nominated, expected) => {
+    expect(shellReviewMode(rules, nominated)).toBe(expected)
   })
 })
