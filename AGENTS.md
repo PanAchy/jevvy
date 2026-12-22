@@ -88,6 +88,8 @@ Run `npm run smoke:package`, `npm run smoke:opencode`, and `npm run smoke:claude
 
 Add the `full-package-smoke` label to a PR for one Linux, Windows, and macOS x64/arm64 package matrix when it changes package files, exports, bins, bundled artifacts, dependencies, build tooling, installers, or platform-specific filesystem or process behavior. Remove the label after the matrix completes so later pushes use normal PR CI.
 
+Claude Code installs from the `claude-plugin` branch, not npm: it fetches npm sources as remote tarballs, which npm 12 refuses by default. The release workflow's last job stages that branch from the published npm package with `scripts/publish-claude-plugin.mjs`. Never edit the branch by hand, and rerun that job if it fails. Claude Code also reads `.claude-plugin/marketplace.json` live from `main`, so only the version PR changes it, through `npm run changeset:version`. Never change its source in another PR.
+
 Run `npm run build:permissions && npm run smoke:claude` after changing the Claude Code plugin manifest, hook registration, or bundle path. The smoke validates both manifests and loads the plugin into an isolated Claude Code host. Run `npm run smoke:package` to verify the packed hook remains dependency-free and silent on abstention. `npm run smoke:claude:permissions` drives real native permission flows through an isolated interactive host with localhost fake providers; it requires a POSIX Python PTY and the CI-pinned Claude executable, not an authenticated account.
 
 ## Commit discipline

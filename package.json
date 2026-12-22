@@ -14,7 +14,7 @@
     "calibrate": "npm run build && node eval/calibrate.mjs",
     "changeset": "changeset",
     "changeset:status": "changeset status",
-    "changeset:version": "changeset version",
+    "changeset:version": "changeset version && node scripts/version-claude-marketplace.mjs",
     "check": "npm run typecheck && npm run lint:check && npm test && npm run build && npm run smoke:opencode:gui",
     "prelint": "npm run build:core",
     "lint": "oxlint --fix",
