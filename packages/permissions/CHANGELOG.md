@@ -2,67 +2,39 @@
 
 ## 0.11.0
 
-### Minor Changes
+### Breaking changes
 
-- [#127](https://github.com/PanAchy/jevvy/pull/127) [`4c52b23`](https://github.com/PanAchy/jevvy/commit/4c52b239af5c59ce81d9761e8fa324ac76b87a90) - ### Configuration
-  
-  `npx @jevvy/permissions remove` uninstalls Jevvy from OpenCode and Claude Code. It keeps your settings, saved API key, and review history unless you choose to delete them.
-  
-  `init` and `remove` can also run without prompts, so scripts and coding agents can use them. Add `--yes` and your choices, for example `npx @jevvy/permissions init --yes --harness claude --provider zen`. API keys come from your saved settings or the environment, never from an option.
-  
-  A new `setup-permissions` skill teaches coding agents to install, change, and remove Jevvy.
+- [#124](https://github.com/PanAchy/jevvy/pull/124) [`0e616b9`](https://github.com/PanAchy/jevvy/commit/0e616b9cb28cb517e87761e275c18baae7f6da5e) - The OpenCode integration now requires OpenCode 2.3.0 or newer. On OpenCode 2.2.2 through 2.2.7, pin `@jevvy/permissions@0.10.2`. Claude Code support is unchanged.
 
-- [#134](https://github.com/PanAchy/jevvy/pull/134) [`e3402d7`](https://github.com/PanAchy/jevvy/commit/e3402d732a54707066a3f4e749dfd248f8ff5ee8) - ### Configuration
-  
-  OpenCode picks up changes to `jevvy.jsonc` without a restart, including finishing setup after the plugin is installed.
-  
-  ### Reliability
-  
-  The indicator means the same thing in the OpenCode terminal, OpenCode Desktop, and Claude Code: green when Jevvy is reviewing, red when you turned it off, and neutral when it cannot review or has nothing to review. When it is neutral, `/jevvy` says why instead of turning Jevvy off. In Claude Code, `/jevvy` now also confirms each change.
-  
-  ### Fixes
-  
-  Review history works when other users can read your Jevvy configuration folder, which is the usual default. Only you may write to it, and the history itself stays private to you.
+- [#129](https://github.com/PanAchy/jevvy/pull/129) [`11f3e29`](https://github.com/PanAchy/jevvy/commit/11f3e29e91f49316194ac73fae9b6a31adb4b670) - The desktop header indicator works again on the rebuilt OpenCode Desktop, and now needs Desktop 2.6.4 or newer. Desktop asks once whether to enable it. On older versions the indicator no longer appears, but Jevvy still reviews commands and `/jevvy` still works.
 
-- [#129](https://github.com/PanAchy/jevvy/pull/129) [`11f3e29`](https://github.com/PanAchy/jevvy/commit/11f3e29e91f49316194ac73fae9b6a31adb4b670) - ### Configuration
-  
-  The desktop header indicator works again on the rebuilt OpenCode Desktop, and now needs Desktop 2.6.4 or newer. Desktop asks once whether to enable it. On older desktop versions the indicator no longer appears, but Jevvy still reviews commands and `/jevvy` still works.
+### Configuration
 
-- [#126](https://github.com/PanAchy/jevvy/pull/126) [`42850b4`](https://github.com/PanAchy/jevvy/commit/42850b48d00ab47c8d4e6f035c88eafb921dcd38) - ### Configuration
-  
-  `npx @jevvy/permissions init` now notices when OpenCode runs every shell command without asking, which leaves Jevvy nothing to review. It offers to add the rule that makes OpenCode ask, and changes your OpenCode config only if you say yes.
-  
-  ### Reliability
-  
-  The OpenCode indicator is neutral instead of green when OpenCode never sends Jevvy a shell command to review. `/jevvy` explains why.
+- [#127](https://github.com/PanAchy/jevvy/pull/127) [`4c52b23`](https://github.com/PanAchy/jevvy/commit/4c52b239af5c59ce81d9761e8fa324ac76b87a90) - Remove Jevvy from OpenCode and Claude Code with `npx @jevvy/permissions remove`. It keeps your settings, saved API key, and review history unless you choose to delete them.
 
-- [#128](https://github.com/PanAchy/jevvy/pull/128) [`7d2c732`](https://github.com/PanAchy/jevvy/commit/7d2c732adea3dfa5bf7b4a84ee4b4fa66afb80ad) - ### Configuration
-  
-  Running `npx @jevvy/permissions init` again now offers your saved provider first and keeps its settings and API key if you want. It also updates Jevvy to the newest version in each agent, and replaces an older pinned OpenCode version instead of installing a second copy.
-  
-  ### Reliability
-  
-  Configuration errors name the setting to fix, without showing its value. Setup reports a broken configuration before asking any questions.
-  
-  If setup fails in one agent, it still finishes the other and says which one needs attention.
+- [#127](https://github.com/PanAchy/jevvy/pull/127) [`4c52b23`](https://github.com/PanAchy/jevvy/commit/4c52b239af5c59ce81d9761e8fa324ac76b87a90) - Run `init` and `remove` without prompts from scripts and coding agents, for example `npx @jevvy/permissions init --yes --harness claude --provider zen`. API keys come from your saved settings or the environment, never from an option. The new `setup-permissions` skill teaches coding agents to install, change, and remove Jevvy.
 
-- [#124](https://github.com/PanAchy/jevvy/pull/124) [`0e616b9`](https://github.com/PanAchy/jevvy/commit/0e616b9cb28cb517e87761e275c18baae7f6da5e) - ### Breaking changes
-  
-  The OpenCode integration now requires OpenCode 2.3.0 or newer. On OpenCode 2.2.2 through 2.2.7, pin `@jevvy/permissions@0.10.2`.
-  
-  ### Configuration
-  
-  Add default-off `permissions.transcriptNotes.enabled` to show whether Jevvy approved, abstained from, or skipped each shell permission request in OpenCode and Claude Code. Works on Windows. `npx @jevvy/permissions init` asks whether to turn it on.
+- [#128](https://github.com/PanAchy/jevvy/pull/128) [`7d2c732`](https://github.com/PanAchy/jevvy/commit/7d2c732adea3dfa5bf7b4a84ee4b4fa66afb80ad) - Run `npx @jevvy/permissions init` again to update Jevvy or change settings. It offers to keep your saved provider and API key, and replaces an older pinned OpenCode version instead of installing a second copy.
 
-### Patch Changes
+- [#126](https://github.com/PanAchy/jevvy/pull/126) [`42850b4`](https://github.com/PanAchy/jevvy/commit/42850b48d00ab47c8d4e6f035c88eafb921dcd38) - `init` notices when OpenCode runs every shell command without asking, which leaves Jevvy nothing to review. It offers to add the rule that makes OpenCode ask, and changes your OpenCode config only if you say yes.
 
-- [#125](https://github.com/PanAchy/jevvy/pull/125) [`3e12b02`](https://github.com/PanAchy/jevvy/commit/3e12b02118c305801db8f7522cd1fe712614ee3e) - ### Fixes
-  
-  Installing Jevvy in Claude Code works again with npm 12, which refused the previous download. Claude Code now installs it straight from GitHub. The install commands stay the same.
+- [#134](https://github.com/PanAchy/jevvy/pull/134) [`e3402d7`](https://github.com/PanAchy/jevvy/commit/e3402d732a54707066a3f4e749dfd248f8ff5ee8) - OpenCode picks up changes to `jevvy.jsonc` without a restart, including finishing setup after the plugin is installed.
 
-- [#130](https://github.com/PanAchy/jevvy/pull/130) [`4ff06d9`](https://github.com/PanAchy/jevvy/commit/4ff06d963fa9fd5cb24973be22913b93d0bada92) - ### Reliability
-  
-  Update the OpenCode plugin SDK to 2.6.7, which brings in a patched `cross-spawn`. Jevvy does not load `cross-spawn` itself, but installing Jevvy also installed the vulnerable version.
+- [#124](https://github.com/PanAchy/jevvy/pull/124) [`0e616b9`](https://github.com/PanAchy/jevvy/commit/0e616b9cb28cb517e87761e275c18baae7f6da5e) - See whether Jevvy approved, abstained from, or skipped each shell permission request with one-line transcript notes in OpenCode and Claude Code, including on Windows. They are off by default. `init` asks whether to turn them on, or set `permissions.transcriptNotes.enabled`.
+
+### Reliability
+
+- [#126](https://github.com/PanAchy/jevvy/pull/126) [`42850b4`](https://github.com/PanAchy/jevvy/commit/42850b48d00ab47c8d4e6f035c88eafb921dcd38), [#134](https://github.com/PanAchy/jevvy/pull/134) [`e3402d7`](https://github.com/PanAchy/jevvy/commit/e3402d732a54707066a3f4e749dfd248f8ff5ee8) - The indicator means the same thing in the OpenCode terminal, OpenCode Desktop, and Claude Code: green when Jevvy is reviewing, red when you turned it off, and neutral when it cannot review or has nothing to review. When it is neutral, `/jevvy` says why instead of turning Jevvy off. In Claude Code, `/jevvy` also confirms each change.
+
+- [#128](https://github.com/PanAchy/jevvy/pull/128) [`7d2c732`](https://github.com/PanAchy/jevvy/commit/7d2c732adea3dfa5bf7b4a84ee4b4fa66afb80ad) - Configuration errors name the setting to fix, without showing its value, and `init` reports a broken configuration before asking any questions. If setup fails in one agent, it still finishes the other and says which one needs attention.
+
+- [#130](https://github.com/PanAchy/jevvy/pull/130) [`4ff06d9`](https://github.com/PanAchy/jevvy/commit/4ff06d963fa9fd5cb24973be22913b93d0bada92) - Update the OpenCode plugin SDK to 2.6.7, which brings in a patched `cross-spawn`. Jevvy does not load `cross-spawn` itself, but installing Jevvy also installed the vulnerable version.
+
+### Fixes
+
+- [#125](https://github.com/PanAchy/jevvy/pull/125) [`3e12b02`](https://github.com/PanAchy/jevvy/commit/3e12b02118c305801db8f7522cd1fe712614ee3e) - Installing Jevvy in Claude Code works again with npm 12, which refused the previous download. Claude Code now installs it straight from GitHub. The install commands stay the same.
+
+- [#134](https://github.com/PanAchy/jevvy/pull/134) [`e3402d7`](https://github.com/PanAchy/jevvy/commit/e3402d732a54707066a3f4e749dfd248f8ff5ee8) - Review history works when other users can read your Jevvy configuration folder. Only you may write to it, and the history itself stays private to you.
 
 ## 0.10.2
 
