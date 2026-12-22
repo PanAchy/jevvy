@@ -125,6 +125,7 @@ const workerProof = (events, pid, requireRole) => {
   const worker = spawns[0].worker
   assert.ok(Number.isSafeInteger(worker) && worker > 0, "Invalid history worker identity")
   let ready = false
+  let lateReady = false
   let failed
   let pending
   let sequence = 0
@@ -157,8 +158,11 @@ const workerProof = (events, pid, requireRole) => {
     }
 
     if (entry.event === "platform-ready") {
-      assert.equal(ready || Boolean(failed) || terminated || ended, false, "Conflicting history readiness")
-      ready = true
+      assert.equal(ready || lateReady || Boolean(failed) || ended, false, "Conflicting history readiness")
+
+      // The hook can stop waiting just before the worker's readiness arrives. That worker is never used.
+      if (terminated) lateReady = true
+      else ready = true
     }
 
     if (entry.event !== "frame") continue

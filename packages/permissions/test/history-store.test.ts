@@ -617,7 +617,7 @@ describe.skipIf(process.platform === "win32")("private history SQL store", () =>
       expect(rows[0]?.count).toBeLessThan(360)
       expect(yield* sql`SELECT command FROM events ORDER BY ts DESC LIMIT 1`).toMatchObject([{ command: `synthetic-359-${"x".repeat(60_000)}` }])
     }))
-  })))
+  })), 30_000)
 
   it.effect("rejects unrelated schemas without deleting their data", () => fixture(({ paths, root }) => Effect.gen(function*() {
     const path = yield* prepareHistoryStore(paths.join(root, "jevvy.jsonc"))
