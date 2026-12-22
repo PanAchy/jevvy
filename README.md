@@ -69,7 +69,7 @@ The isolated recording uses a test reviewer to request the nonmatching OpenCode 
 
 | Host | Toggle | Indicator |
 | --- | --- | --- |
-| OpenCode | `/jevvy` or the command palette | Terminal footer, plus a header on Desktop 2.2.0 or newer |
+| OpenCode | `/jevvy` or the command palette | Terminal footer, plus a header on Desktop 2.6.4 or newer |
 | Claude Code | `/jevvy` | Terminal status row |
 
 OpenCode applies the setting globally on the server. Claude Code keeps its own setting, independent of OpenCode. Turning auto-review off stops new reviews. Reviews already started finish normally. Host permission prompts and automatic approval settings stay unchanged.

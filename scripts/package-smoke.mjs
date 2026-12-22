@@ -176,9 +176,9 @@ try {
   ensure(existsSync(join(permissionsRoot, "dist", "claude-control.js")), "permissions is missing its Claude Code control executable")
   ensure(existsSync(join(permissionsRoot, "dist", "claude-controls.js")), "permissions is missing its Claude Code native controls")
   ensure(existsSync(join(permissionsRoot, "dist", "opencode", "tui.js")), "permissions is missing its OpenCode native controls")
-  ensure(existsSync(join(permissionsRoot, "dist", "gui-experimental.cjs")), "permissions is missing its OpenCode desktop indicator")
+  ensure(existsSync(join(permissionsRoot, "dist", "gui", "plugin.toml")), "permissions is missing its OpenCode desktop indicator")
 
-  const guiControls = spawnSync(process.execPath, ["--conditions=browser", join(repo, "packages", "permissions", "test", "opencode-gui-smoke.mjs"), permissionsRoot], {
+  const guiControls = spawnSync(process.execPath, [join(repo, "packages", "permissions", "test", "opencode-gui-smoke.mjs"), permissionsRoot], {
     cwd: repo,
     stdio: "inherit",
   })

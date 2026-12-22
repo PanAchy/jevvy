@@ -28,7 +28,7 @@
     "smoke:claude": "node scripts/claude-smoke.mjs",
     "smoke:claude:permissions": "node scripts/claude-permission-smoke-pack.mjs",
     "smoke:opencode": "node scripts/opencode-smoke.mjs",
-    "smoke:opencode:gui": "node --conditions=browser packages/permissions/test/opencode-gui-smoke.mjs",
+    "smoke:opencode:gui": "node packages/permissions/test/opencode-gui-smoke.mjs",
     "smoke": "npm run smoke:package && npm run smoke:opencode && npm run smoke:claude && npm run smoke:claude:permissions",
     "test": "vitest run",
     "test:watch": "npm run build:core && vitest",
@@ -50,8 +50,6 @@
     "oxlint-tsgolint": "7.0.2009",
     "solid-js": "1.9.17",
     "typescript": "7.0.2",
-    "vite": "7.3.7",
-    "vite-plugin-solid": "2.11.10",
     "vitest": "5.0.4"
   },
   "overrides": {

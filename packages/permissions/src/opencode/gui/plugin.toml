@@ -1,0 +1,9 @@
+# Desktop asks the user to approve this plugin again whenever a file in this folder changes.
+# Bump the version only when the indicator itself changes, not for each package release.
+id = "jevvy-permissions"
+name = "Jevvy Permissions"
+version = "1.0.0"
+contract = "1.22"
+description = "Shows whether Jevvy reviews shell commands, and turns reviews on or off"
+license = "MIT"
+capabilities = ["server-rpc"]
