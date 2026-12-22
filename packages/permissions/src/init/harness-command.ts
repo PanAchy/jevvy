@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Option from "effect/Option"
+import * as Schedule from "effect/Schedule"
 import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
@@ -25,12 +26,8 @@ export const harnessCommand = (
   })
 }
 
-/** Runs a harness command that only reports. `None` means the command is missing or failed. */
-export const readHarness = Effect.fn("Init.readHarness")(function*(harness: InitHarness, args: readonly string[]) {
-  const fs = yield* FileSystem.FileSystem
+const captureHarness = Effect.fn("Init.captureHarness")(function*(harness: InitHarness, args: readonly string[], cwd: string) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  // An empty directory keeps the current project's settings out of the answer.
-  const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "jevvy-init-" })
   const handle = yield* spawner.spawn(harnessCommand(harness, args, { cwd }))
 
   const output = yield* Effect.all({
@@ -38,4 +35,17 @@ export const readHarness = Effect.fn("Init.readHarness")(function*(harness: Init
   }, { concurrency: "unbounded" })
 
   return output.code === 0 ? output.stdout : undefined
-}, Effect.scoped, Effect.timeout("15 seconds"), Effect.option, Effect.map(Option.flatMap(Option.fromUndefinedOr)))
+}, Effect.scoped, Effect.option, Effect.map(Option.flatMap(Option.fromUndefinedOr)))
+
+/** Runs a harness command quietly and returns its output. `None` means the command is missing, failed, or took too long. */
+export const readHarness = Effect.fn("Init.readHarness")(function*(harness: InitHarness, args: readonly string[], retries = 0) {
+  const fs = yield* FileSystem.FileSystem
+  // An empty directory keeps the current project's settings out of the answer. Retries share it, because OpenCode loads plugins per directory.
+  const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "jevvy-init-" })
+
+  return yield* captureHarness(harness, args, cwd).pipe(
+    Effect.repeat({ until: Option.isSome, times: retries, schedule: Schedule.spaced("2 seconds") }),
+  )
+}, Effect.scoped, (effect, _harness, _args, retries = 0) => effect.pipe(
+  Effect.timeout(retries === 0 ? "15 seconds" : "60 seconds"), Effect.option, Effect.map(Option.flatten),
+))

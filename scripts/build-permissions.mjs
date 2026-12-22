@@ -56,6 +56,7 @@ await build({
   },
   mainFields: ["module", "main"],
   banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
+  minifySyntax: true,
   outdir: "dist",
 })
 
@@ -66,5 +67,6 @@ await build({
   platform: "browser",
   format: "esm",
   target: "es2023",
+  minifySyntax: true,
   outfile: "dist/claude-controls.js",
 })

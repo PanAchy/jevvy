@@ -500,6 +500,8 @@ describe("Jevvy initializer", () => {
       yield* platform.installHarness("claude")
 
       const expected = [
+        ["claude", "plugin", "list", "--json"],
+        ["claude", "plugin", "marketplace", "list", "--json"],
         ["claude", "plugin", "marketplace", "add", "--scope", "user", "PanAchy/jevvy"],
         ["claude", "plugin", "install", "--scope", "user", "jevvy-permissions@jevvy"],
       ]

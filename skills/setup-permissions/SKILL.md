@@ -28,8 +28,9 @@ Requires Node.js 22.19 or newer, and OpenCode 2.3.0 or newer, Claude Code, or bo
 
 For Laya, OpenAI, Microsoft, or Cloudflare, tell the user that Jevvy's default questions are not calibrated for that model. The `calibrate-permissions` skill covers this. Laya approves nothing until it has a calibrated policy.
 
-## Change settings
+## Update or change settings
 
+- Update Jevvy: rerun setup with the same hosts, then have the user restart them.
 - Transcript notes: rerun setup with `--transcript-notes` or `--no-transcript-notes`.
 - Pause or resume reviews: the user runs `/jevvy` in the host.
 - Everything else: [Configuration](https://github.com/PanAchy/jevvy/blob/main/guides/configuration.md).

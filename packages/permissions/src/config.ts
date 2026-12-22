@@ -5,6 +5,7 @@ import * as FileSystem from "effect/FileSystem"
 import * as Option from "effect/Option"
 import * as Redacted from "effect/Redacted"
 import * as Schema from "effect/Schema"
+import * as SchemaIssue from "effect/SchemaIssue"
 import { parse } from "jsonc-parser"
 import type { ParseError } from "jsonc-parser"
 import { CloudflareAccountID, CloudflareModel, DEFAULT_LAYA_MODEL, JevProvider } from "./core.ts"
@@ -106,7 +107,49 @@ class ConfigMissing extends Schema.TaggedError<ConfigMissing, { readonly brand: 
 
 class JevvyConfigError extends Schema.TaggedError<JevvyConfigError, { readonly brand: unique symbol }>()("JevvyConfigError", {
   reason: Schema.Literals(["read", "schema", "permissions", "policy"]),
+  detail: Schema.optionalKey(Schema.String),
 }) {}
+
+const knownReasons = { MissingKey: "is required", UnexpectedKey: "is not a known setting" } as const
+
+const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1({
+  leafHook: ({ _tag }) => _tag === "MissingKey" || _tag === "UnexpectedKey" ? knownReasons[_tag] : "",
+  checkHook: () => "",
+})
+
+/** Names what is wrong but never the value, because the file can hold API keys. */
+const issueReason = (message: string | undefined): string =>
+  Object.values(knownReasons).find((reason) => reason === message) ?? "has an invalid value"
+
+/** A setting that keeps Jevvy from using its configuration. */
+export interface ConfigProblem {
+  readonly path: readonly string[]
+  readonly message: string
+}
+
+const decodeDocument = Effect.fn("JevvyConfig.decodeDocument")(function*(raw: string) {
+  const errors: ParseError[] = []
+  const decoded: unknown = parse(raw, errors, { allowTrailingComma: true, disallowComments: false })
+  const [syntax] = errors
+
+  if (syntax !== undefined) {
+    const line = raw.slice(0, syntax.offset).split("\n").length
+
+    return yield* Effect.fail<ConfigProblem>({ path: [], message: `jevvy.jsonc is not valid JSONC near line ${line}` })
+  }
+
+  return yield* Schema.decodeUnknownEffect(JevvyConfigSchema, { onExcessProperty: "error" })(decoded).pipe(
+    Effect.mapError(({ issue }): ConfigProblem => {
+      const [first] = formatIssue(issue).issues
+      const path = (first?.path ?? []).map((segment) => String(typeof segment === "object" ? segment.key : segment))
+
+      return { path, message: path.length === 0 ? "jevvy.jsonc must contain an object" : `${path.join(".")} ${issueReason(first?.message)}` }
+    }),
+  )
+})
+
+export const findConfigProblem = (raw: string): Effect.Effect<ConfigProblem | undefined> =>
+  decodeDocument(raw).pipe(Effect.as(undefined), Effect.catch(Effect.succeed))
 
 const EnvironmentApiKeys = Config.all({
   zen: Config.option(Config.Redacted(providerApiKeyEnvironment("zen"))),
@@ -140,15 +183,8 @@ const readDocument = Effect.fn("JevvyConfig.readDocument")(function*(path: strin
     Effect.mapError((error) => Schema.is(ConfigMissing)(error) ? error : new JevvyConfigError({ reason: "read" })),
   )
 
-  const parseErrors: ParseError[] = []
-  const decoded: unknown = parse(raw, parseErrors, { allowTrailingComma: true, disallowComments: false })
-
-  if (parseErrors.length > 0) return yield* new JevvyConfigError({ reason: "schema" })
-
-  const document = yield* Schema.decodeUnknownEffect(JevvyConfigSchema, {
-    onExcessProperty: "error",
-  })(decoded).pipe(
-    Effect.mapError(() => new JevvyConfigError({ reason: "schema" })),
+  const document = yield* decodeDocument(raw).pipe(
+    Effect.mapError(({ message }) => new JevvyConfigError({ reason: "schema", detail: message })),
   )
 
   if (process.platform !== "win32" && hasCredentials(document)) {
@@ -162,7 +198,7 @@ const readDocument = Effect.fn("JevvyConfig.readDocument")(function*(path: strin
   return document
 })
 
-const invalidMessage = (reason: JevvyConfigError["reason"]): string => {
+const invalidMessage = ({ reason, detail }: JevvyConfigError): string => {
   if (reason === "policy") {
     return "Laya requires providers.laya.policy with matching checkpoint and questions; calibrate it before enabling auto-approval (top-level permissions.questions cannot configure Laya)"
   }
@@ -171,7 +207,7 @@ const invalidMessage = (reason: JevvyConfigError["reason"]): string => {
 
   if (reason === "read") return "jevvy.jsonc could not be read"
 
-  return "jevvy.jsonc does not match the configuration schema"
+  return detail ?? "jevvy.jsonc does not match the configuration schema"
 }
 
 const environmentApiKey = (
@@ -290,7 +326,7 @@ const load = Effect.fn("JevvyConfig.load")(function*(path: string, environment: 
 
   return { kind: "custom-policy" as const, selection, questions, timeoutMs, historyEnabled, transcriptNotes, reviewAskPatterns }
 }, Effect.catchTag("JevvyConfigError", (error) =>
-  Effect.succeed({ kind: "invalid" as const, message: invalidMessage(error.reason) })))
+  Effect.succeed({ kind: "invalid" as const, message: invalidMessage(error) })))
 
 export const loadJevvyConfig = (
   path = globalJevvyConfigPath(),
