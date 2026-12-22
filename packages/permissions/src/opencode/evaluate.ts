@@ -7,6 +7,7 @@ import { observeReview } from "../history.ts"
 import type { HistoryObserver } from "../history.ts"
 import { withReviewEnabled } from "../review-control.ts"
 import type { ReviewControl } from "../review-control.ts"
+import type { ReviewOutcome } from "../review-note.ts"
 
 export interface EvaluationEvent {
   readonly sessionID: PermissionEvaluation["sessionID"]
@@ -25,6 +26,7 @@ export interface EvaluateOptions {
     readonly command: string
     readonly explicitAsk: boolean
   } | undefined>
+  readonly note?: (event: EvaluationEvent, outcome: ReviewOutcome) => Effect.Effect<void>
   readonly report?: (entry: {
     readonly effect: "allow" | "ask"
     readonly reason: "judged" | "unavailable" | "empty"
@@ -46,12 +48,18 @@ export const createEvaluate = (
       if (inspection === undefined) {
         options.report?.({ effect: "ask", reason: "unavailable", resources: event.resources.length })
 
+        if (options.note !== undefined) yield* options.note(event, "unidentified")
+
         return undefined
       }
 
       const review = yield* observeReview<PermissionReview | "explicit-ask">(inspection.command, inspection.explicitAsk
         ? Effect.succeed("explicit-ask" as const)
         : reviewer.review({ action: event.action, resources: [inspection.command] }), options.history)
+
+      if (review !== "explicit-ask" && review.effect === "allow") event.effect = "allow"
+
+      if (options.note !== undefined) yield* options.note(event, review)
 
       return review === "explicit-ask" ? undefined : review
     })
@@ -68,6 +76,4 @@ export const createEvaluate = (
     } else {
       options.report?.({ effect: review.effect, reason, resources: 1 })
     }
-
-    if (review.effect === "allow") event.effect = "allow"
   })

@@ -18,6 +18,10 @@ const diagnostics = []
 
 const registrations = []
 
+const logs = []
+
+let runReview
+
 let renders = 0
 
 let delayedRead
@@ -45,7 +49,9 @@ const control = (operation, harness = "claude") => {
 
 const $ = {
   plugin: { root },
-  process: { run: async (arguments_) => {
+  process: { run: async (arguments_, options) => {
+    if (arguments_[1].endsWith("claude-hook.js")) return runReview(JSON.parse(options.stdin))
+
     if (arguments_[2] === "read" && delayedRead !== undefined) {
       readEntered?.()
 
@@ -67,6 +73,7 @@ const $ = {
     invalidate: () => { renders++;
 
  if (renders > 1) initialRender?.() },
+    log: (message) => { logs.push(message) },
     toast: (message) => { diagnostics.push(message); initialRender?.() },
   },
   command: { register: async (command) => { registrations.push(command) } },
@@ -126,6 +133,61 @@ try {
   for (const [tick, interval] of Array.from(timers)) if (interval === 2000) tick()
   await externalFrame
   ensure((await badge()).props.color === "red", "native indicator missed another process's change")
+
+  const request = { hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input: { command: "pwd" } }
+  const permission = handlers.get("classic.PermissionRequest")
+  const approval = { behavior: "allow" }
+  const approved = JSON.stringify({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: approval }, systemMessage: "Jevvy: approved (all checks passed)" })
+  const forwarded = []
+
+  const respond = (result) => async (event) => {
+    forwarded.push(event)
+
+    return result
+  }
+
+  const refresh = async () => {
+    const frame = new Promise((resolveFrame) => { initialRender = resolveFrame })
+
+    for (const [tick, interval] of Array.from(timers)) if (interval === 2000) tick()
+    await frame
+  }
+
+  let reviews = 0
+
+  runReview = () => {
+    reviews++
+
+    return { exitCode: 0, stdout: approved, stderr: "" }
+  }
+
+  await permission($, request, respond({}))
+  ensure(reviews === 0 && forwarded.at(-1) === request, "notes OFF must leave the permission hook path untouched")
+  writeFileSync(config, '{"permissions":{"transcriptNotes":{"enabled":true}}}', { mode: 0o600 })
+  await refresh()
+  ensure((await permission($, request, respond({}))).decision.behavior === "allow", "a reviewed approval must reach the host")
+  ensure(reviews === 1 && forwarded.at(-1).jevvy_reviewed === true, "a noted review must tell the command hook not to review again")
+  ensure(logs.length === 1 && logs[0] === "approved (all checks passed)", "a review must log exactly one note")
+  ensure((await permission($, request, respond({ decision: { behavior: "deny" } }))).decision.behavior === "deny", "another hook's decision must win")
+  runReview = () => ({ exitCode: 0, stdout: '{"systemMessage":"Jevvy: abstained"}', stderr: "" })
+  ensure((await permission($, request, respond({}))).decision === undefined, "an abstention must not decide")
+  const logged = logs.length
+
+  for (const failure of [
+    () => { throw new Error("process failed") },
+    () => ({ exitCode: 0, stdout: "", stderr: "" }),
+    () => ({ exitCode: 0, stdout: JSON.stringify({ hookSpecificOutput: { decision: approval } }), stderr: "" }),
+  ]) {
+    runReview = failure
+    ensure((await permission($, request, respond({}))).decision === undefined, "a failed noted review must not decide")
+    ensure(forwarded.at(-1) === request, "a failed noted review must fall back to the command hook")
+  }
+
+  ensure(logs.length === logged, "a failed noted review must not log")
+  writeFileSync(config, '{"permissions":{"transcriptNotes":{"enabled":true},"claude":{"enabled":false}}}', { mode: 0o600 })
+  await refresh()
+  await permission($, request, respond({}))
+  ensure(forwarded.at(-1) === request, "review OFF must leave the permission hook path untouched")
   let finishRead
   delayedRead = new Promise((resolveRead) => { finishRead = resolveRead })
   const entered = new Promise((resolveEntered) => { readEntered = resolveEntered })
@@ -147,7 +209,7 @@ try {
   ensure((await badge()).props.color === "gray", "a restarted unreadable session retained its old indicator state")
   await handlers.get("session.end")($, {}, async (event) => event)
   ensure(timers.size === 0, "restarted native timers survived session end")
-  console.log("Claude native controls smoke passed: sandbox loading, /jevvy, independent persistence, blinking, external refresh, and cleanup")
+  console.log("Claude native controls smoke passed: sandbox loading, /jevvy, independent persistence, blinking, external refresh, transcript notes, and cleanup")
 } finally {
   for (const tick of timers.keys()) timers.delete(tick)
   rmSync(temporary, { recursive: true, force: true })

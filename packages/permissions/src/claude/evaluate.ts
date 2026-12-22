@@ -1,5 +1,5 @@
 import { Effect, Option, Schema } from "effect"
-import type { PermissionReviewer } from "../engine.ts"
+import type { PermissionReview, PermissionReviewer } from "../engine.ts"
 
 const PermissionMode = Schema.Literals([
   "default",
@@ -27,6 +27,7 @@ const ClaudePermissionRequest = Schema.Struct({
   hook_event_name: Schema.Literals(["PermissionRequest"]),
   tool_name: Schema.Literals(["Bash"]),
   tool_input: BashInput,
+  jevvy_reviewed: Schema.optionalKey(Schema.Boolean),
 })
 
 const ClaudeSessionStart = Schema.Struct({
@@ -67,7 +68,13 @@ export const setupUnavailableOutput = (message: string) => ({ systemMessage: mes
 export const sessionStartOutput = (message: string | undefined) =>
   message === undefined ? undefined : setupUnavailableOutput(message)
 
-export type ClaudeHookOutput = PermissionAllowOutput | ReturnType<typeof setupUnavailableOutput>
+export const permissionReviewOutput = (review: PermissionReview | undefined, note: string | undefined) => {
+  if (review?.effect !== "allow") return note === undefined ? undefined : { systemMessage: note }
+
+  return note === undefined ? permissionAllowOutput : { ...permissionAllowOutput, systemMessage: note }
+}
+
+export type ClaudeHookOutput = NonNullable<ReturnType<typeof permissionReviewOutput> | ReturnType<typeof sessionStartOutput>>
 
 export const decodeClaudeHookEvent = (raw: string): ClaudeHookEvent | undefined =>
   Schema.decodeOption(ClaudeHookEventJson)(raw).pipe(

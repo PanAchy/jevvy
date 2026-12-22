@@ -11,20 +11,24 @@ import {
 } from "../providers.ts"
 import type { BuiltInProvider } from "../providers.ts"
 import { inspectAskEligibility } from "./ask-rules.ts"
-import { decodeClaudeHookEvent, permissionAllowOutput, sessionStartOutput } from "./evaluate.ts"
+import { decodeClaudeHookEvent, permissionReviewOutput, sessionStartOutput } from "./evaluate.ts"
 import type { HistoryObserver } from "../history.ts"
 import { observeReview } from "../history.ts"
 import type { JevProvider } from "../core.ts"
 import type { ClaudeHookOutput } from "./evaluate.ts"
 import { withReviewEnabled } from "../review-control.ts"
 import type { ReviewControl } from "../review-control.ts"
+import { defaultApprovalQuestions } from "../questions.ts"
+import type { ApprovalQuestions } from "../questions.ts"
+import { reviewNote } from "../review-note.ts"
+import type { ReviewOutcome } from "../review-note.ts"
 
 export type ClaudeReviewerSetup =
   | { readonly kind: "ready"; readonly reviewer: PermissionReviewer }
   | { readonly kind: "unavailable"; readonly message: string }
 
 export type ClaudeConfigurationLoader<C, E, R = never> = () => Effect.Effect<
-  { readonly kind: "configured"; readonly reviewAskPatterns: readonly string[]; readonly configuration: C; readonly history?: ClaudeHistoryConfiguration }
+  { readonly kind: "configured"; readonly reviewAskPatterns: readonly string[]; readonly configuration: C; readonly noteQuestions?: ApprovalQuestions; readonly history?: ClaudeHistoryConfiguration }
   | { readonly kind: "unavailable"; readonly message: string }, E, R>
 
 export type ClaudeAskLoader<R = never> = (cwd: string) => Effect.Effect<readonly string[] | undefined, never, R>
@@ -78,8 +82,11 @@ export const loadClaudeConfiguration = Effect.fn("ClaudeCode.loadConfiguration")
     return { kind: "unavailable", message: missingClaudeConfigurationMessage(configPath) } as const
   }
 
+  const questions = config.kind === "custom-policy" ? config.questions : defaultApprovalQuestions
+
   return {
     kind: "configured",
+    noteQuestions: config.transcriptNotes ? questions : undefined,
     reviewAskPatterns: config.reviewAskPatterns.claude,
     configuration: { config, configPath },
     history: { enabled: config.historyEnabled, configPath, provider: config.selection.provider },
@@ -128,6 +135,8 @@ export const createClaudeHookHandler = <C, E, R, ReviewerE, ReviewerR, AsksR>(
 
     if (event === undefined) return undefined
 
+    if (event.hook_event_name === "PermissionRequest" && event.jevvy_reviewed === true) return undefined
+
     const review = Effect.scoped(Effect.gen(function*() {
       const asks = event.hook_event_name === "PermissionRequest" ? yield* loadAsks(event.cwd) : []
 
@@ -142,11 +151,14 @@ export const createClaudeHookHandler = <C, E, R, ReviewerE, ReviewerR, AsksR>(
 
       if (loaded === undefined) return undefined
 
+      const noteQuestions = loaded.kind === "configured" ? loaded.noteQuestions : undefined
+      const noteFor = (outcome: ReviewOutcome) => noteQuestions === undefined ? undefined : reviewNote(outcome, noteQuestions)
+
       const eligibility = loaded.kind === "configured" && event.hook_event_name === "PermissionRequest"
         ? inspectAskEligibility(event.tool_input.command, asks, loaded.reviewAskPatterns)
         : "review"
 
-      if (eligibility === "unreliable") return undefined
+      if (eligibility === "unreliable") return permissionReviewOutput(undefined, noteFor("unidentified"))
 
       const historyConfig = loaded.kind === "configured" ? loaded.history : undefined
 
@@ -163,7 +175,7 @@ export const createClaudeHookHandler = <C, E, R, ReviewerE, ReviewerR, AsksR>(
           yield* observeReview(event.tool_input.command, Effect.succeed("explicit-ask" as const), history)
         }
 
-        return undefined
+        return permissionReviewOutput(undefined, noteFor("explicit-ask"))
       }
 
       const setup = loaded.kind === "unavailable" ? loaded : yield* acquireReviewer(loaded.configuration).pipe(
@@ -184,7 +196,7 @@ export const createClaudeHookHandler = <C, E, R, ReviewerE, ReviewerR, AsksR>(
       const result = yield* observeReview(event.tool_input.command,
         setup.reviewer.review({ action: "shell", resources: [event.tool_input.command] }), history)
 
-      return result.effect === "allow" ? permissionAllowOutput : undefined
+      return permissionReviewOutput(result, noteFor(result))
     }))
 
     if (event.hook_event_name === "PermissionRequest" && control !== undefined) {

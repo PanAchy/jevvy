@@ -49,7 +49,7 @@ describe("OpenCode credential adapter", () => {
       tool,
       shell,
       permission,
-      session: { get: () => Effect.succeed({ agent: "build", location: { directory } }) },
+      session: { hook: () => Effect.void, get: () => Effect.succeed({ agent: "build", location: { directory } }) },
       agent: { get: () => Effect.succeed({ data: { permissions: [] } }) },
       integration: { connection: { active, resolve } },
     })

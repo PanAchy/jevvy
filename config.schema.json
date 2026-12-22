@@ -80,6 +80,17 @@
           },
           "description": "Host-scoped ask-rule nominations, not commands to approve. Both lists default empty. Existing shell and Bash review invitations remain enabled."
         },
+        "transcriptNotes": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false,
+              "description": "Show a one-line note for each Jevvy Permissions review: approved, abstained with crossed questions, or skipped. Notes never contain the command. OpenCode reads this at startup. Claude Code picks up changes within a few seconds."
+            }
+          }
+        },
         "timeoutMs": {
           "type": "number",
           "exclusiveMinimum": 0,

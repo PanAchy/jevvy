@@ -29,7 +29,7 @@ Claude Code's command hook sees readable ask settings only. Managed, command-lin
 ## Requirements
 
 - Node.js 22.19 or newer.
-- OpenCode 2.2.2 or newer, Claude Code, or both. Claude-only use does not require OpenCode.
+- OpenCode 2.3.0 or newer, Claude Code, or both. Claude-only use does not require OpenCode.
 
 ## Quickstart
 
@@ -92,5 +92,7 @@ Jevvy reads one global file at `~/.config/jevvy/jevvy.jsonc`. Project repositori
   "provider": "typesafe",
 }
 ```
+
+To see what Jevvy did with each request, turn on transcript notes during `init` or set `permissions.transcriptNotes.enabled` to `true`. See [Transcript notes](https://github.com/PanAchy/jevvy/blob/main/guides/configuration.md#transcript-notes).
 
 Settings, approval questions, calibration, and history operation live in [Configuration](https://github.com/PanAchy/jevvy/blob/main/guides/configuration.md).

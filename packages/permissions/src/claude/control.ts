@@ -15,7 +15,10 @@ const run = Effect.fn("ClaudeCode.runControl")(function*() {
   const result = yield* Effect.gen(function*() {
     const control = yield* createReviewControl(globalJevvyConfigPath())
 
-    return yield* operation === "toggle" ? control.change("claude") : control.read("claude")
+    const state = yield* operation === "toggle" ? control.change("claude") : control.read("claude")
+    const transcriptNotes = yield* control.readTranscriptNotes()
+
+    return { enabled: state.enabled, transcriptNotes }
   }).pipe(Effect.exit)
 
   if (Exit.isFailure(result)) {

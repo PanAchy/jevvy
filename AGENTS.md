@@ -26,6 +26,7 @@ packages/permissions/          public `@jevvy/permissions` product
   src/engine                   ask/allow policy, timeout, and process cache
   src/claude/evaluate          Claude Code hook input and output mapping
   src/claude/hook              global reviewer setup and hook protocol
+  src/claude/controls          native Claude Code module for the toggle, indicator, and notes
   src/opencode/evaluate        OpenCode truth table without SDK wiring
   src/opencode/setup           OpenCode setup diagnostics
   src/opencode/index           OpenCode plugin adapter
@@ -48,6 +49,7 @@ Providers and harnesses are independent dimensions inside the product. OpenRoute
 - Surface actionable setup failures through host diagnostics without turning them into permission decisions.
 - Limit local host-rule matching to distinguishing review asks from host asks. Never add local command verdicts, task authorization, credential detection, redaction, durable rules, or persistent decision records.
 - The sole persistence exception is default-off global `metrics.enabled`: bounded, best-effort OpenCode and Claude Code per-review history in the separate private global `metrics/` directory. Verbatim commands and raw answers may contain secrets. Keep random event identities, actual judging models, review durations and allowlisted failure fields. Never copy provider credentials, question instructions, thresholds or separate host/user/task identity fields. Capacity eviction and drops make coverage incomplete. There is no age-based expiry. Claude hooks use a scoped worker and a bounded final drain per invocation, never a daemon or durable judgment cache.
+- Default-off global `permissions.transcriptNotes.enabled` shows one line per review through host messages: outcome, crossed question names, scores, limits and failure kind only. Never include the command or provider messages, change a decision, or let note failures surface. Keep OpenCode notes out of model requests.
 - Read Jevvy questions, thresholds, and credential-source settings only from the global Jevvy path. Repositories must not control Jevvy's provider credentials, questions, or thresholds.
 - Prefer the globally configured provider key, then its environment variable. OpenCode alone may fall back to an API key explicitly selected by global `providers.<name>.opencodeCredential`, through its integration API. Skip OAuth connections without resolving them; never read `auth.json` directly. Other host configuration reads remain limited to distinguishing review asks from host asks.
 - Cache valid allow and ask judgments for the owning process lifetime. Do not cache unavailable results.
