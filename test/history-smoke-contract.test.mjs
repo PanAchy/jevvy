@@ -79,6 +79,15 @@ it("replays the captured CI pre-readiness shutdown without claiming delivery", (
   expect(result.delivered).toEqual([])
 })
 
+it("replays the captured CI readiness that arrived after the hook stopped its worker", () => {
+  const events = trace([{ event: "online" }, { event: "terminate" }, ready, { event: "exit", code: 1 }])
+  const result = check({ lifetime: "invocation", events })
+
+  expect(result.classifiedStartup).toEqual([{ command, pid: 101, worker: 1 }])
+  expect(result.delivered).toEqual([])
+  expect(result.unknown).toEqual([])
+})
+
 it("does not permit a startup stop for a live host worker", () => {
   expect(() => check({ events: trace(startupStop) })).toThrow(/Unexplained/)
 })
@@ -109,7 +118,9 @@ it.each([
   [{ event: "error" }, ...startupStop],
   [{ event: "messageerror" }, ...startupStop],
   [{ event: "invalid-frame" }, ...startupStop],
-  [{ event: "terminate" }, ready, { event: "exit", code: 1 }],
+  [{ event: "terminate" }, ready, ready, { event: "exit", code: 1 }],
+  [{ event: "terminate" }, ready, append, { event: "exit", code: 1 }],
+  [{ event: "terminate" }, { event: "exit", code: 1 }, ready],
   [{ event: "terminate" }, { event: "terminate" }, { event: "exit", code: 1 }],
 ].map((stages) => [stages]))("keeps incomplete or conflicting shutdown evidence red", (stages) => {
   expect(() => check({ lifetime: "invocation", events: trace(stages) })).toThrow(/Unexplained/)
