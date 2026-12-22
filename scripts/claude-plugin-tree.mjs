@@ -1,6 +1,9 @@
 import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
+/** The branch the release workflow publishes, and that the marketplace installs from. */
+export const claudePluginSource = { source: "url", url: "https://github.com/PanAchy/jevvy.git", ref: "claude-plugin" }
+
 const writeJson = (path, value) => writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`)
 
 /**
@@ -26,4 +29,12 @@ export const stageClaudePlugin = (packageRoot, destination) => {
   writeJson(join(destination, "package.json"), { name, version, private: true, type: "module" })
 
   return version
+}
+
+/** Points a marketplace file's Jevvy entry at `source`. */
+export const setMarketplaceSource = (path, source) => {
+  const marketplace = JSON.parse(readFileSync(path, "utf8"))
+
+  marketplace.plugins.find((plugin) => plugin.name === "jevvy-permissions").source = source
+  writeJson(path, marketplace)
 }

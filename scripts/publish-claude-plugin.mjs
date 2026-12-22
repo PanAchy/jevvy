@@ -6,13 +6,11 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
-import { stageClaudePlugin } from "./claude-plugin-tree.mjs"
+import { claudePluginSource, stageClaudePlugin } from "./claude-plugin-tree.mjs"
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 
-const marketplace = JSON.parse(readFileSync(join(root, ".claude-plugin", "marketplace.json"), "utf8"))
-
-const { url, ref } = marketplace.plugins.find((plugin) => plugin.name === "jevvy-permissions").source
+const { url, ref } = claudePluginSource
 
 const { version } = JSON.parse(readFileSync(join(root, "packages", "permissions", "package.json"), "utf8"))
 

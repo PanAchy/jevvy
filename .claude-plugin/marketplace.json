@@ -9,9 +9,8 @@
       "name": "jevvy-permissions",
       "description": "Jev-powered auto-approval for harmless shell permission requests",
       "source": {
-        "source": "url",
-        "url": "https://github.com/PanAchy/jevvy.git",
-        "ref": "claude-plugin"
+        "source": "npm",
+        "package": "@jevvy/permissions"
       }
     }
   ]

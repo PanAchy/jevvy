@@ -61,6 +61,7 @@ jobs:
       - uses: changesets/action/version@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2
         with:
           github-token: ${{ steps.app-token.outputs.token }}
+          script: npm run changeset:version
           commit-message: "chore: version packages"
           pr-title: "chore: version packages"
 
