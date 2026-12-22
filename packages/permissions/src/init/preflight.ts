@@ -16,7 +16,7 @@ const VersionNumber = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: N
 
 const decodeVersionParts = Schema.decodeUnknownOption(Schema.Tuple([VersionNumber, VersionNumber, VersionNumber]))
 
-const requirement = "The OpenCode integration in Jevvy Permissions 0.10.0 and newer requires OpenCode 2.2.2 or newer."
+const requirement = "The OpenCode integration in Jevvy Permissions 0.11.0 and newer requires OpenCode 2.3.0 or newer."
 
 const cliScope = "This checks the CLI on PATH, not a separate desktop app or remote server."
 
@@ -36,11 +36,11 @@ export const opencodeCompatibilityWarning = (output: string): string | undefined
   if (Option.isNone(parts)) return opencodeCompatibilityWarning("")
   const [major, minor, patch] = parts.value
 
-  if (major > 2 || major === 2 && (minor > 2 || minor === 2 && patch >= 2)) return undefined
+  if (major > 2 || major === 2 && minor >= 3) return undefined
 
-  const previousVersion = major === 2
-    ? minor > 0 || patch >= 27 ? "0.9.0" : "0.5.1"
-    : undefined
+  const previousVersion = major !== 2
+    ? undefined
+    : minor === 2 && patch >= 2 ? "0.10.2" : minor > 0 || patch >= 27 ? "0.9.0" : "0.5.1"
 
   return [
     `Detected OpenCode ${decoded.value}.`,

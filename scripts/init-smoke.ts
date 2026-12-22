@@ -212,7 +212,7 @@ const runScenario = Effect.fn("SetupSmoke.scenario")(function*(permissionsRoot: 
   yield* fs.makeDirectory(executables, { recursive: true })
   yield* fs.makeDirectory(paths.dirname(config), { recursive: true })
   yield* fs.writeFileString(calls, "")
-  yield* fs.writeFileString(state, JSON.stringify({ calls, version: scenario.version ?? "2.2.2", installExit: scenario.installExit ?? 0 }))
+  yield* fs.writeFileString(state, JSON.stringify({ calls, version: scenario.version ?? "2.3.0", installExit: scenario.installExit ?? 0 }))
 
   if (scenario.existing !== undefined) yield* fs.writeFileString(config, scenario.existing)
   const fixture = paths.join(executables, "fake-host.mjs")

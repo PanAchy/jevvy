@@ -103,6 +103,12 @@ describe("Jevvy configuration", () => {
     expect(config).toMatchObject({ kind: "shipped-policy", historyEnabled: enabled ?? false })
   }))
 
+  it.effect.each([undefined, false, true])("loads default-off transcript notes %s", (transcriptNotes) => Effect.gen(function*() {
+    const config = yield* withConfigFile(JSON.stringify({ provider: "typesafe", permissions: { transcriptNotes } }), load)
+
+    expect(config).toMatchObject({ kind: "shipped-policy", transcriptNotes: transcriptNotes ?? false })
+  }))
+
   it.effect("rejects the unshipped nested history shape", () => Effect.gen(function*() {
     const config = yield* withConfigFile(JSON.stringify({ provider: "typesafe", metrics: { history: { enabled: true } } }), load)
     expect(config.kind).toBe("invalid")
@@ -432,6 +438,7 @@ describe("Jevvy configuration", () => {
     expect(config).toEqual({
       kind: "custom-policy",
       historyEnabled: false,
+      transcriptNotes: false,
       reviewAskPatterns: { opencode: [], claude: [] },
       timeoutMs: 5_000,
       selection: { provider: "typesafe", apiKey: undefined },
@@ -542,6 +549,7 @@ describe("Jevvy configuration", () => {
       expect(yield* withConfigFile(raw, load)).toEqual({
         kind: "custom-policy",
         historyEnabled: false,
+        transcriptNotes: false,
         reviewAskPatterns: { opencode: [], claude: [] },
         timeoutMs: 5_000,
         selection: {
@@ -573,6 +581,7 @@ describe("Jevvy configuration", () => {
     expect(yield* withConfigFile(raw, load)).toEqual({
       kind: "custom-policy",
       historyEnabled: false,
+      transcriptNotes: false,
       reviewAskPatterns: { opencode: ["*"], claude: ["Bash(git *)"] },
       timeoutMs: 12_000,
       selection: { provider: "laya", endpoint: undefined, model: undefined, apiKey: undefined },
@@ -670,6 +679,7 @@ describe("Jevvy configuration", () => {
       expect(yield* withConfigFile(raw, load)).toEqual({
         kind: "shipped-policy",
         historyEnabled: false,
+        transcriptNotes: false,
         reviewAskPatterns: { opencode: [], claude: [] },
         timeoutMs: 5_000,
         selection: {
@@ -690,6 +700,7 @@ describe("Jevvy configuration", () => {
     expect(yield* withConfigFile(raw, load)).toEqual({
       kind: "shipped-policy",
       historyEnabled: false,
+      transcriptNotes: false,
       reviewAskPatterns: { opencode: [], claude: [] },
       timeoutMs: 5_000,
       selection: { provider: "typesafe", apiKey: undefined },

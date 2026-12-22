@@ -21,11 +21,13 @@ const handle = (version: string, code = 0) => ChildProcessSpawner.makeHandle({
 })
 
 describe("installer preflight", () => {
-  it.each(["2.2.2", "2.2.4", "2.3.0", "2.4.3", "3.0.0", " 2.2.2\n", "opencode v2.2.2\n"])("accepts supported stable version %s", (version) => {
+  it.each(["2.3.0", "2.3.2", "2.4.3", "3.0.0", " 2.3.0\n", "opencode v2.3.0\n"])("accepts supported stable version %s", (version) => {
     expect(opencodeCompatibilityWarning(version)).toBeUndefined()
   })
 
   it.each([
+    ["2.2.7", "0.10.2"],
+    ["2.2.2", "0.10.2"],
     ["2.2.1", "0.9.0"],
     ["2.2.0", "0.9.0"],
     ["2.1.0", "0.9.0"],
@@ -36,7 +38,7 @@ describe("installer preflight", () => {
   ])("warns before installing into old version %s", (version, fallback) => {
     const warning = opencodeCompatibilityWarning(version)
     expect(warning).toContain(`Detected OpenCode ${version}.`)
-    expect(warning).toContain("requires OpenCode 2.2.2 or newer")
+    expect(warning).toContain("requires OpenCode 2.3.0 or newer")
     expect(warning).toContain("Upgrade OpenCode")
     expect(warning).toContain("not a separate desktop app or remote server")
 
@@ -73,7 +75,7 @@ describe("installer preflight", () => {
     expect(harnessCommand("opencode", ["--version"], { platform: "linux" }).options.shell).toBe(false)
   })
 
-  for (const [harness, version] of [["claude", "2.1.296"], ["opencode", "opencode v2.2.2\n"]] as const) {
+  for (const [harness, version] of [["claude", "2.1.296"], ["opencode", "opencode v2.3.0\n"]] as const) {
     it.effect(`checks only the selected ${harness} CLI and collects its version`, () => Effect.gen(function*() {
       const commands: string[] = []
 
@@ -100,7 +102,7 @@ describe("installer preflight", () => {
   }))
 
   it.effect("does not treat nonzero version output as verified", () => Effect.gen(function*() {
-    const spawner = ChildProcessSpawner.make(() => Effect.succeed(handle("2.2.2", 1)))
+    const spawner = ChildProcessSpawner.make(() => Effect.succeed(handle("2.3.0", 1)))
     const opencodeError = yield* inspectHarness("opencode").pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner), Effect.flip)
     expect(opencodeError.message).toContain("Check that opencode --version works")
     const error = yield* inspectHarness("claude").pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner), Effect.flip)

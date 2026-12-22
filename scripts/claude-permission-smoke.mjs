@@ -195,7 +195,7 @@ const run = async (name, options = {}) => {
   writeFileSync(jevvyPath, JSON.stringify({
     provider: "custom", providers: { custom: { endpoint: `${endpoint}/decisions`, model: "fixture" } },
     metrics: { enabled: options.metrics ?? true },
-    permissions: { timeoutMs: 2000, claude: { enabled: options.enabled ?? true }, reviewAskPatterns: options.nominations ?? { claude: ["Bash(echo jevvy-*)"] } },
+    permissions: { timeoutMs: 2000, claude: { enabled: options.enabled ?? true }, transcriptNotes: options.note !== undefined, reviewAskPatterns: options.nominations ?? { claude: ["Bash(echo jevvy-*)"] } },
   }))
 
   if (options.unsafeRoot === true) chmodSync(join(xdg, "jevvy"), 0o755)
@@ -311,6 +311,10 @@ const run = async (name, options = {}) => {
     }
 
     if (expectedCalls > 0 && options.outcome === undefined) assert.ok(transcript.includes("Allowed by PermissionRequest hook"))
+
+    if (options.note === undefined) assert.doesNotMatch(transcript, /(Jevvy|jevvy-permissions): (approved|abstained|skipped)/)
+    else assert.ok(transcript.replace(/\s+/g, " ").includes(options.note), `Missing transcript note: ${transcript}`)
+    assert.doesNotMatch(JSON.stringify(state.chat), /(Jevvy|jevvy-permissions): (approved|abstained|skipped)/, "Transcript notes must never reach the model")
 
     const requests = state.events.filter((event) => event.hook_event_name === "PermissionRequest")
     assert.equal(requests.length, options.permissionEvents ?? 1)
@@ -437,6 +441,10 @@ try {
   await run("baseline-bash", { ask: ["Bash"], nominations: {} })
   await run("baseline-bash-star", { ask: ["Bash(*)"], nominations: {} })
   await run("redirect-uncertainty", { command: "echo jevvy-redirect-uncertainty > marker.txt", outcome: "prompt", calls: 0, unreliable: true })
+  await run("note-approved", { note: "jevvy-permissions: approved (all checks passed)" })
+  await run("note-abstained", { answer: "ask", outcome: "prompt", note: "jevvy-permissions: abstained (harmful 1, limit 0.35" })
+  await run("note-unavailable", { answer: "failure", outcome: "prompt", note: "jevvy-permissions: abstained (review unavailable)" })
+  await run("note-skipped", { nominations: {}, outcome: "prompt", calls: 0, note: "jevvy-permissions: skipped (your ask rule applies)" })
   await run("metrics-disabled", { metrics: false })
   await run("history-unsafe-root", { unsafeRoot: true, ask: [], allow: ["Bash(echo jevvy-*)"], calls: 0, permissionEvents: 0 })
 

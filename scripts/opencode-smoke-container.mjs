@@ -236,15 +236,15 @@ await inspectPlugin(4099)
 
 let permissionPort = 4100
 
-await withPermissionSmoke(project, async (endpoint, exercise, reviewAskPatterns) => {
+await withPermissionSmoke(project, async (endpoint, exercise, reviewAskPatterns, transcriptNotes) => {
   writeFileSync(join(root, "jevvy.jsonc"), `${JSON.stringify({
     provider: "custom",
     providers: { custom: { endpoint, model: "smoke-model" } },
-    permissions: { reviewAskPatterns },
+    permissions: { reviewAskPatterns, transcriptNotes },
   }, null, 2)}\n`, { mode: 0o600 })
 
   await inspectPlugin(permissionPort++, undefined, exercise)
-})
+}, undefined, { includeNotes: true })
 
 const historyPath = join(root, "metrics", "history.sqlite")
 

@@ -33,7 +33,7 @@ const openCodeReview = Effect.fn("Test.openCodeReview")(function*() {
     tool,
     shell,
     permission,
-    session: { get: () => Effect.succeed({ agent: "build", location: { directory: "/workspace" } }) },
+    session: { hook: () => Effect.void, get: () => Effect.succeed({ agent: "build", location: { directory: "/workspace" } }) },
     agent: { get: () => Effect.succeed({ data: { permissions: [] } }) },
   })
 

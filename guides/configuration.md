@@ -20,6 +20,7 @@ Jevvy Permissions reads one global file at `~/.config/jevvy/jevvy.jsonc`. Projec
 | `permissions.reviewAskPatterns` | `{ "opencode": [], "claude": [] }` | Host-scoped ask-rule nominations by exact string. See [Delegate ask rules](review-asks.md). |
 | `permissions.opencode.enabled` | `true` | Turn auto-review on or off for OpenCode. `/jevvy` updates this setting. |
 | `permissions.claude.enabled` | `true` | Turn auto-review on or off for Claude Code. `/jevvy` updates this setting. |
+| `permissions.transcriptNotes` | `false` | Show a one-line note for each review. See [Transcript notes](#transcript-notes). |
 | `metrics.enabled` | `false` | Opt in to local review history. See [Review history](#review-history). |
 
 ## Providers and presets
@@ -102,6 +103,28 @@ npx skills add PanAchy/jevvy --skill calibrate-permissions
 ```
 
 The skill runs `jevvy-calibrate` against the bundled baseline and optional custom command corpora, then writes a report with scores and a summary.
+
+## Transcript notes
+
+Notes are off by default and work on every platform, including Windows. Set `permissions.transcriptNotes` to `true` to see what Jevvy did with each shell permission request:
+
+| Note | Meaning |
+| ---- | ------- |
+| `Jevvy: approved (all checks passed)` | Jevvy approved the command once. |
+| `Jevvy: abstained (harmful 0.62, limit 0.35)` | A question crossed its limit, so your agent's normal permission flow continued. |
+| `Jevvy: abstained (review unavailable: rate-limited)` | The provider gave no usable answer, so your agent's normal permission flow continued. |
+| `Jevvy: skipped (your ask rule applies)` | One of your own ask rules matched, so Jevvy did not review the command. |
+| `Jevvy: skipped (could not match the command to your ask rules)` | Jevvy could not reliably read the command or your ask rules, so it did not review. |
+
+![OpenCode showing the approved, abstained, review unavailable, and skipped notes](../assets/jevvy-notes.gif)
+
+![Claude Code showing the same four notes](../assets/jevvy-claude-notes.gif)
+
+Notes never change a permission decision and never contain the command. There is no note when auto-review is off, setup is incomplete, Claude Code settings cannot be read, or your agent already allowed or denied the command.
+
+OpenCode reads the setting at startup and stores notes in the session. Jevvy removes them from model requests while its plugin is active. If you later remove the plugin, the model can see notes left in old sessions.
+
+In Claude Code, each line starts with `jevvy-permissions:` instead of `Jevvy:`, and Claude does not read it. A settings change applies within a few seconds. Managed settings, and Team or Enterprise logins, can stop plugins from showing notes. Auto-review still works there.
 
 ## Review history
 

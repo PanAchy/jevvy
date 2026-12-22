@@ -65,7 +65,7 @@ describe("OpenCode nominated ask rules", () => {
         tool,
         shell,
         permission,
-        session: { get: session },
+        session: { hook: () => Effect.void, get: session },
         agent: { get: agent },
       })
 

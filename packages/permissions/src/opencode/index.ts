@@ -17,6 +17,8 @@ import { createReviewControl } from "../review-control.ts"
 import type { ReviewControlError, ReviewSnapshot } from "../review-control.ts"
 import { JevvyControl } from "./rpc.ts"
 import { createReviewCommand } from "./command.ts"
+import { createTranscriptNote, hideTranscriptNotes } from "./transcript-note.ts"
+import { defaultApprovalQuestions } from "../questions.ts"
 import {
   invalidConfigurationMessage,
   missingConfigurationMessage,
@@ -57,6 +59,11 @@ export default Plugin.define({
     yield* ctx.command.transform((editor) => {
       editor.add(createReviewCommand(toggle(), ctx.session, currentProblem))
     })
+
+    yield* ctx.session.hook("context", hideTranscriptNotes)
+    yield* ctx.session.hook("compaction", hideTranscriptNotes)
+    yield* ctx.session.hook("generate", hideTranscriptNotes)
+    yield* ctx.session.hook("title", hideTranscriptNotes)
 
     yield* Effect.gen(function*() {
     const permissionConfig = yield* loadJevvyConfig(configPath).pipe(Effect.provide(NodeFileSystem.layer))
@@ -135,6 +142,7 @@ export default Plugin.define({
     const evaluate = createEvaluate(reviewer, {
       history: history === undefined ? undefined : { observer: history, provider: selected.provider },
       control,
+      note: permissionConfig.transcriptNotes ? createTranscriptNote(ctx.session, questions ?? defaultApprovalQuestions) : undefined,
       inspect: (event) => Effect.gen(function*() {
         const command = yield* commandFor(event)
 

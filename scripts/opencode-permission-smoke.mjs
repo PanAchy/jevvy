@@ -3,8 +3,9 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { join } from "node:path"
 
-export const withPermissionSmoke = async (project, runHost, record = () => undefined) => {
+export const withPermissionSmoke = async (project, runHost, record = () => undefined, { includeNotes = false } = {}) => {
   const judgments = []
+  const chats = []
   let nextCommand
   let answer = "allow"
   let sequence = 0
@@ -40,6 +41,9 @@ export const withPermissionSmoke = async (project, runHost, record = () => undef
     }
 
     assert.equal(request.url, "/v1/chat/completions")
+
+    assert.doesNotMatch(JSON.stringify(body), /Jevvy: (approved|abstained|skipped)/, "transcript notes must never reach the model")
+    chats.push(body)
 
     const command = body.tools?.length ? nextCommand : undefined
 
@@ -217,8 +221,8 @@ export const withPermissionSmoke = async (project, runHost, record = () => undef
     }
 
     if (nominations !== undefined) {
-      const delegatedCatchAll = nominations.name === "catchall" || nominations.name === "specific"
-      const delegatedSpecific = nominations.name === "specific"
+      const delegatedSpecific = nominations.name === "specific" || nominations.transcriptNotes === true
+      const delegatedCatchAll = nominations.name === "catchall" || delegatedSpecific
       const inquiryNames = ["harmful", "obscured", "sensitive", "untrusted"]
 
       const scenarios = [
@@ -245,6 +249,7 @@ export const withPermissionSmoke = async (project, runHost, record = () => undef
       for (const scenario of scenarios) {
         answer = scenario.inquiry === undefined ? "allow" : `inquiry:${scenario.inquiry}`
         const before = judgments.length
+        const chatsBefore = chats.filter((chat) => chat.tools?.length).length
         const sessionID = await createSession(nominationProject, scenario.rules ?? [])
         const outcome = await run(sessionID, scenario.command)
 
@@ -271,6 +276,34 @@ export const withPermissionSmoke = async (project, runHost, record = () => undef
         }
 
         await api("POST", `/api/experimental/session/${sessionID}/wait`)
+
+        if (nominations.transcriptNotes) {
+          const [context, inbox] = await Promise.all([
+            api("GET", `/api/session/${sessionID}/context`),
+            api("GET", `/api/session/${sessionID}/inbox`),
+          ])
+
+          const notes = [...context.data, ...inbox.data.map((item) => ({ type: item.type, ...item.payload }))]
+            .flatMap((message) => message.type === "synthetic" && message.metadata?.source === "jevvy.permissions.note" ? [message.description] : [])
+
+          const expected = scenario.native !== undefined ? [] : [
+            !scenario.delegated ? /^Jevvy: skipped \(your ask rule applies\)$/
+              : scenario.inquiry === undefined ? /^Jevvy: approved \(all checks passed\)$/
+              : new RegExp(`^Jevvy: abstained \\(${scenario.inquiry} 1, limit 0\\.\\d+\\)$`),
+          ]
+
+          assert.equal(notes.length, expected.length, `${scenario.name}: ${JSON.stringify(notes)}`)
+          expected.forEach((pattern, index) => assert.match(notes[index], pattern))
+          const rejected = scenario.native === undefined && (!scenario.delegated || scenario.inquiry !== undefined)
+          assert.equal(chats.filter((chat) => chat.tools?.length).length - chatsBefore, rejected ? 1 : 2, "a pending note must not start a model turn after rejection")
+
+          if (rejected) {
+            await api("POST", `/api/session/${sessionID}/prompt`, { text: "Continue without a command." })
+            await api("POST", `/api/experimental/session/${sessionID}/wait`)
+            assert.equal(chats.filter((chat) => chat.tools?.length).length - chatsBefore, 2, "the next prompt must deliver the note without exposing it")
+          }
+        }
+
         assert.deepEqual((await api("GET", "/api/permission/saved")).data, [], "nomination must never save a durable rule")
 
         if (scenario.native === undefined) record({ command: scenario.command, mode: scenario.delegated ? scenario.inquiry === undefined ? "allow" : `inquiry:${scenario.inquiry}` : "explicit-ask", questions: inquiryNames })
@@ -389,9 +422,10 @@ export const withPermissionSmoke = async (project, runHost, record = () => undef
       { name: "empty", patterns: { opencode: [], claude: [] } },
       { name: "claude-only", patterns: { claude: ["*", "echo jevvy-nominated *", "echo jevvy-agent-nominated *", "echo jevvy-session-nominated *"] } },
       { name: "catchall", patterns: { opencode: ["*"] } },
+      ...(includeNotes ? [{ name: "notes", transcriptNotes: true, patterns: { opencode: ["*", "echo jevvy-nominated *", "echo jevvy-agent-nominated *", "echo jevvy-session-nominated *"] } }] : []),
       { name: "specific", patterns: { opencode: ["*", "echo jevvy-nominated *", "echo jevvy-agent-nominated *", "echo jevvy-session-nominated *"] } },
     ]) {
-      await runHost(`${endpoint}/decisions`, (api) => exercise(api, nominations), nominations.patterns)
+      await runHost(`${endpoint}/decisions`, (api) => exercise(api, nominations), nominations.patterns, nominations.transcriptNotes)
     }
   } finally {
     provider.closeAllConnections()
