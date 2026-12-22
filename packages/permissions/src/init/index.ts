@@ -16,6 +16,8 @@ import { LayaPolicy } from "../config.ts"
 import { createConfigFile } from "../config-file.ts"
 import { inspectHarness } from "./preflight.ts"
 import { harnessCommand } from "./harness-command.ts"
+import { enableShellReview, inspectShellReview } from "./opencode-shell.ts"
+import type { ShellReviewMode } from "../opencode/ask-rule.ts"
 
 const CONFIG_SCHEMA = "https://raw.githubusercontent.com/PanAchy/jevvy/main/config.schema.json"
 
@@ -68,12 +70,16 @@ export interface InitPlan {
   readonly harnesses: readonly InitHarness[]
   readonly provider: InitProvider
   readonly transcriptNotes?: boolean
+  readonly enableShellReview?: boolean
 }
+
+export type ShellReviewResult = ShellReviewMode | "unknown"
 
 export interface InitResult {
   readonly configPath: string
   readonly harnesses: readonly InitHarness[]
   readonly provider: InitProvider["provider"]
+  readonly shellReview?: ShellReviewResult
 }
 
 export class InitError extends Schema.TaggedError<InitError, { readonly brand: unique symbol }>()("InitError", {
@@ -96,6 +102,8 @@ export class InitPlatform extends Context.Service<InitPlatform, {
   readonly updateConfig: (path: string, edit: (raw: string | undefined) => Effect.Effect<string, InitError>) => Effect.Effect<void, InitError>
   readonly installHarness: (harness: InitHarness) => Effect.Effect<void, InitError>
   readonly inspectHarness: (harness: InitHarness) => Effect.Effect<string | undefined, InitError>
+  readonly inspectShellReview: (reviewAskPatterns: readonly string[]) => Effect.Effect<ShellReviewMode | undefined>
+  readonly enableShellReview: Effect.Effect<boolean>
 }>()("@jevvy/permissions/init/InitPlatform") {
   static readonly layer = Layer.effect(
     InitPlatform,
@@ -182,7 +190,13 @@ export class InitPlatform extends Context.Service<InitPlatform, {
         )
       })
 
+      const services = Context.make(FileSystem.FileSystem, fs).pipe(
+        Context.add(Path.Path, paths), Context.add(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      )
+
       return InitPlatform.of({ readConfig, updateConfig, installHarness,
+        inspectShellReview: (reviewAskPatterns) => inspectShellReview(reviewAskPatterns).pipe(Effect.provide(services)),
+        enableShellReview: enableShellReview().pipe(Effect.provide(services)),
         inspectHarness: (harness) => inspectHarness(harness).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.mapError((error) => new InitError({ operation: "preflight", message: error.message })),
@@ -242,6 +256,15 @@ const savedTranscriptNotes = (document: unknown): boolean | undefined =>
 
 export const transcriptNotesDefault = (existing: string | undefined): boolean =>
   existing !== undefined && savedTranscriptNotes(parse(existing, [], { allowTrailingComma: true })) === true
+
+const ReviewAskConfig = Schema.Struct({
+  permissions: Schema.Struct({ reviewAskPatterns: Schema.Struct({ opencode: Schema.Array(Schema.String) }) }),
+})
+
+export const savedReviewAskPatterns = (existing: string | undefined): readonly string[] => existing === undefined
+  ? []
+  : Option.getOrUndefined(Schema.decodeUnknownOption(ReviewAskConfig)(parse(existing, [], { allowTrailingComma: true })))
+    ?.permissions.reviewAskPatterns.opencode ?? []
 
 const updateTranscriptNotes = Effect.fn("Init.updateTranscriptNotes")(function*(
   raw: string,
@@ -376,9 +399,9 @@ export const initializeJevvy = Effect.fn("Init.initializeJevvy")(function*(
   yield* platform.updateConfig(configPath, (existing) => renderJevvyConfig(existing, plan.provider, plan.transcriptNotes))
   yield* Effect.forEach(plan.harnesses, platform.installHarness, { concurrency: 1, discard: true })
 
-  return {
-    configPath,
-    harnesses: plan.harnesses,
-    provider: plan.provider.provider,
-  }
+  const result = { configPath, harnesses: plan.harnesses, provider: plan.provider.provider }
+
+  if (plan.enableShellReview !== true) return result
+
+  return { ...result, shellReview: (yield* platform.enableShellReview) ? "reviewed" : "unknown" }
 })

@@ -23,6 +23,11 @@ import {
   opencodeNextSteps,
 } from "../src/init/prompt.ts"
 
+const shellReviewed = {
+  inspectShellReview: () => Effect.succeed("reviewed" as const),
+  enableShellReview: Effect.succeed(true),
+}
+
 describe("Jevvy initializer", () => {
   it.effect.each(["zen", "typesafe", "openrouter", "vercel"] as const)("preserves %s model when rotating keys and switching away and back", (provider) => Effect.gen(function*() {
     for (const apiKey of [undefined, "old-key"]) {
@@ -37,9 +42,9 @@ describe("Jevvy initializer", () => {
 
   it("tells OpenCode users how to opt shell requests into review without changing their policy", () => {
     expect(opencodeNextSteps()).toContain('{ "action": "shell", "resource": "*", "effect": "ask" }')
-    expect(opencodeNextSteps()).toContain("before specific shell rules")
-    expect(opencodeNextSteps()).toContain("allow and deny stay final; specific asks stay human-only")
-    expect(opencodeNextSteps()).toContain("not reviewed by Jevvy")
+    expect(opencodeNextSteps("reviewed")).toBe("Restart OpenCode to start reviewing shell commands.")
+    expect(opencodeNextSteps("never-asks")).toContain("stays idle")
+    expect(opencodeNextSteps("asks-you")).toContain("permissions.reviewAskPatterns.opencode")
   })
 
   it("formats provider and harness names for confirmation", () => {
@@ -331,6 +336,7 @@ describe("Jevvy initializer", () => {
     const events: string[] = []
 
     const layer = Layer.succeed(InitPlatform, InitPlatform.of({
+      ...shellReviewed,
       inspectHarness: () => Effect.undefined,
       readConfig: () => Effect.sync(() => {
         events.push("read")
@@ -440,6 +446,7 @@ describe("Jevvy initializer", () => {
     const events: string[] = []
 
     const layer = Layer.succeed(InitPlatform, InitPlatform.of({
+      ...shellReviewed,
       inspectHarness: () => Effect.undefined,
       readConfig: () => Effect.undefined,
       updateConfig: (_path, edit) => Effect.gen(function*() {

@@ -12,7 +12,7 @@ import { createEvaluate } from "./evaluate.ts"
 import { createHistoryObserver } from "../history/observer.ts"
 import { historyWorkersLayer } from "../history/history-transport.ts"
 import { captureShellInvocation, commandFor, withShellCall } from "./command-capture.ts"
-import { hasExplicitAsk } from "./ask-rule.ts"
+import { hasExplicitAsk, shellReviewMode } from "./ask-rule.ts"
 import { createReviewControl } from "../review-control.ts"
 import type { ReviewControlError, ReviewSnapshot } from "../review-control.ts"
 import { JevvyControl } from "./rpc.ts"
@@ -20,6 +20,7 @@ import { createReviewCommand } from "./command.ts"
 import { createTranscriptNote, hideTranscriptNotes } from "./transcript-note.ts"
 import { defaultApprovalQuestions } from "../questions.ts"
 import {
+  idleMessage,
   invalidConfigurationMessage,
   missingConfigurationMessage,
   missingCredentialMessage,
@@ -35,7 +36,21 @@ export default Plugin.define({
     const control = yield* createReviewControl(configPath).pipe(Effect.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)))
     let setupProblem: string | undefined
     let historyProblem: string | undefined
+    let reviewAskPatterns: readonly string[] = []
     const currentProblem = () => setupProblem ?? historyProblem
+
+    const idleReason = Effect.suspend(() => ctx.agent.list({ location: { directory: ctx.location.directory } })).pipe(
+      Effect.map((agents) => {
+        const build = agents.data.find((agent) => agent.id === "build")
+
+        return build === undefined ? undefined : idleMessage(shellReviewMode(build.permissions, reviewAskPatterns))
+      }),
+      Effect.orElseSucceed(() => undefined),
+    )
+
+    const withIdle = <A extends object>(state: A) => idleReason.pipe(
+      Effect.map((reason) => reason === undefined ? state : { ...state, idle: true }),
+    )
 
     const toggle = Effect.fn("JevvyPlugin.toggle")(function*(): Effect.fn.Return<ReviewSnapshot, ReviewControlError> {
       const state = yield* control.change("opencode")
@@ -52,12 +67,16 @@ export default Plugin.define({
 
           return problem === undefined ? state : { enabled: state.enabled, problem }
         },
-      })),
-      toggle: () => toggle().pipe(Effect.orDie),
+      }), Effect.flatMap(withIdle)),
+      toggle: () => toggle().pipe(Effect.orDie, Effect.flatMap(withIdle)),
     }).pipe(Effect.orDie)
 
     yield* ctx.command.transform((editor) => {
-      editor.add(createReviewCommand(toggle(), ctx.session, currentProblem))
+      editor.add(createReviewCommand(toggle(), ctx.session, Effect.suspend(() => {
+        const problem = currentProblem()
+
+        return problem === undefined ? idleReason : Effect.succeed(problem)
+      })))
     })
 
     yield* ctx.session.hook("context", hideTranscriptNotes)
@@ -75,6 +94,8 @@ export default Plugin.define({
     if (permissionConfig.kind === "unconfigured") {
       return yield* new PluginSetupError({ message: missingConfigurationMessage(configPath) })
     }
+
+    reviewAskPatterns = permissionConfig.reviewAskPatterns.opencode
 
     const selection = permissionConfig.selection
 

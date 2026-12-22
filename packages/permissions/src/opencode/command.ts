@@ -10,7 +10,7 @@ export class ReviewCommandError extends Schema.TaggedError<ReviewCommandError, {
 export const createReviewCommand = (
   toggle: Effect.Effect<ReviewSnapshot, ReviewControlError>,
   session: Pick<Plugin.Context["session"], "synthetic">,
-  problem: () => string | undefined,
+  problem: Effect.Effect<string | undefined>,
 ) => ({
   name: "jevvy",
   description: "Toggle Jevvy auto-review globally",
@@ -20,7 +20,7 @@ export const createReviewCommand = (
     })))
 
     const description = `Jevvy ${state.enabled ? "enabled" : "disabled"}`
-    const diagnostic = state.enabled ? problem() : undefined
+    const diagnostic = state.enabled ? yield* problem : undefined
     yield* session.synthetic({
       sessionID: input.sessionID,
       text: diagnostic === undefined ? `${description}.` : `${description}. ${diagnostic}`,

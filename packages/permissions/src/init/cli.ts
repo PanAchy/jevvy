@@ -3,7 +3,7 @@ import * as Terminal from "effect/Terminal"
 import * as Command from "effect/cli/Command"
 import type * as Prompt from "effect/cli/Prompt"
 import { globalJevvyConfigPath } from "../config.ts"
-import { initializeJevvy, InitPlatform } from "./index.ts"
+import { initializeJevvy, InitPlatform, savedReviewAskPatterns } from "./index.ts"
 import type { InitPlan, InitResult } from "./index.ts"
 import {
   promptInitPlan,
@@ -11,6 +11,7 @@ import {
   showInitProgress,
   showInitResult,
   confirmInitWarning,
+  confirmShellReview,
   showInitCancelled,
 } from "./prompt.ts"
 
@@ -20,6 +21,7 @@ export interface InitFrontend<R = never> {
   readonly showError: (message: string) => Effect.Effect<void, never, R>
   readonly showResult: (result: InitResult) => Effect.Effect<void, never, R>
   readonly confirmWarning: (message: string) => Effect.Effect<boolean, Terminal.QuitError, R>
+  readonly confirmShellReview: Effect.Effect<boolean, Terminal.QuitError, R>
   readonly showCancelled: Effect.Effect<void, never, R>
 }
 
@@ -29,6 +31,7 @@ const terminalFrontend: InitFrontend<Prompt.Environment> = {
   showError: showInitError,
   showResult: showInitResult,
   confirmWarning: confirmInitWarning,
+  confirmShellReview,
   showCancelled: showInitCancelled,
 }
 
@@ -53,11 +56,17 @@ export const executeInit = Effect.fn("InitCli.execute")(function*<R>(
     }
   }
 
+  const shellReview = plan.harnesses.includes("opencode")
+    ? (yield* platform.inspectShellReview(savedReviewAskPatterns(existing))) ?? "unknown"
+    : undefined
+
+  const enableShellReview = shellReview === "never-asks" && (yield* frontend.confirmShellReview)
+
   yield* frontend.showProgress
 
-  const result = yield* initializeJevvy(plan, configPath)
+  const result = yield* initializeJevvy({ ...plan, enableShellReview }, configPath)
 
-  yield* frontend.showResult(result)
+  yield* frontend.showResult(shellReview === undefined ? result : { shellReview, ...result })
 
   return 0
 }, (effect, frontend) => effect.pipe(

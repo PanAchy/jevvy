@@ -5,6 +5,8 @@ import type { ReviewIndicatorState } from "./review-indicator.ts"
 export interface ReviewStatus {
   readonly enabled?: boolean
   readonly problem?: string
+  /** The host never sends Jevvy anything to review. */
+  readonly idle?: boolean
 }
 
 export class ReviewPresentationError extends Schema.TaggedError<ReviewPresentationError, { readonly brand: unique symbol }>()("ReviewPresentationError", {
@@ -47,7 +49,7 @@ export class ReviewPresentation extends Context.Service<ReviewPresentation, {
       )
 
       if (disposed) return
-      yield* indicator.update(state.enabled)
+      yield* indicator.update(state.enabled === true && state.idle === true ? undefined : state.enabled)
 
       if (operation === "read" || state.problem !== undefined) report(state.problem)
     }, mutex.withPermits(1))

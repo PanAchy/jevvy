@@ -73,7 +73,7 @@ export default Plugin.define({
     })
 
     const statusTitle = () => state().enabled === undefined
-      ? "Jevvy Permissions status unavailable"
+      ? "Jevvy Permissions is unavailable or has nothing to review. Run /jevvy for details."
       : `Jevvy Permissions auto-review ${state().enabled ? "enabled" : "disabled"}. Click to toggle globally on this server.`
 
     ctx.add(Slot, {

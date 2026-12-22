@@ -66,7 +66,7 @@ The isolated recording uses a test reviewer to request the nonmatching OpenCode 
 
 OpenCode applies the setting globally on the server. Claude Code keeps its own setting, independent of OpenCode. Turning auto-review off stops new reviews. Reviews already started finish normally. Host permission prompts and automatic approval settings stay unchanged.
 
-The OpenCode badge is green when auto-review is enabled, red when disabled, and neutral when status or setup is unavailable. Click the desktop indicator to toggle.
+The OpenCode badge is green when auto-review is enabled, red when disabled, and neutral when status or setup is unavailable or OpenCode never sends Jevvy a shell command to review. `/jevvy` says why. Click the desktop indicator to toggle.
 
 ![The Jevvy indicator in the OpenCode terminal footer turning red from the command palette and green again](./assets/jevvy-toggle.gif)
 

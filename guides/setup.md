@@ -8,6 +8,12 @@ Use `npx @jevvy/permissions init` for the guided path. This page covers manual i
 opencode plugin add @jevvy/permissions
 ```
 
+Jevvy reviews shell commands that OpenCode would ask about. OpenCode asks about none by default, so `init` offers to add this rule to your global OpenCode config. For a manual install, add it to `permissions` yourself, before any specific shell rules:
+
+```json
+{ "action": "shell", "resource": "*", "effect": "ask" }
+```
+
 Jevvy Permissions 0.11.0 and newer require OpenCode 2.3.0 or newer. If you cannot upgrade OpenCode, pin Jevvy Permissions to a compatible release:
 
 - OpenCode 2.2.2 through 2.2.7: `opencode plugin add @jevvy/permissions@0.10.2`
