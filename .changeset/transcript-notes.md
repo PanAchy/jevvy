@@ -8,4 +8,4 @@ The OpenCode integration now requires OpenCode 2.3.0 or newer. On OpenCode 2.2.2
 
 ### Configuration
 
-Add default-off `permissions.transcriptNotes` to show whether Jevvy approved, abstained from, or skipped each shell permission request in OpenCode and Claude Code. Works on Windows.
+Add default-off `permissions.transcriptNotes.enabled` to show whether Jevvy approved, abstained from, or skipped each shell permission request in OpenCode and Claude Code. Works on Windows. `npx @jevvy/permissions init` asks whether to turn it on.

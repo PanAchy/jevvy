@@ -104,7 +104,7 @@ type Call = typeof Call.Type
 
 const Config = Schema.Struct({ provider: Schema.Literal("custom"), providers: Schema.Struct({ custom: Schema.Struct({
   endpoint: Schema.String, model: Schema.String, apiKey: Schema.optionalKey(Schema.String),
-}) }) })
+}) }), permissions: Schema.optionalKey(Schema.Struct({ transcriptNotes: Schema.Struct({ enabled: Schema.Boolean }) })) })
 
 const decodeCall = Schema.decodeEffect(Schema.fromJsonString(Call))
 
@@ -126,10 +126,11 @@ interface Scenario {
   readonly key?: string
   readonly eof?: boolean
   readonly searchProvider?: boolean
+  readonly notes?: boolean
 }
 
 const cases: readonly Scenario[] = [
-  { name: "both agents", agents: "both" },
+  { name: "both agents", agents: "both", notes: true },
   { name: "typed provider search", agents: "claude", searchProvider: true },
   { name: "Claude only without OpenCode", agents: "claude", missing: true },
   { name: "cancel first prompt", agents: "opencode", cancelFirst: true },
@@ -193,6 +194,7 @@ const planSteps = (scenario: Scenario, endpoint: string): readonly Step[] => {
   )
 
   if (scenario.key !== undefined) steps.push({ prompt: "Enter the endpoint API key", input: `${scenario.key}\r` })
+  steps.push({ prompt: "Show a transcript note for each review", input: scenario.notes ? "y\r" : "\r" })
   steps.push({ prompt: "Save config and install integrations?", input: scenario.cancelPlan ? "n\r" : "y\r" })
 
   if (scenario.override !== undefined) steps.push({ prompt: "Continue with this OpenCode CLI anyway?", input: scenario.override ? "y\r" : "n\r" })
@@ -263,6 +265,8 @@ const runScenario = Effect.fn("SetupSmoke.scenario")(function*(permissionsRoot: 
     const document = yield* decodeConfig(yield* fs.readFileString(config))
     yield* ensure(document.providers.custom.endpoint === endpoint, `${scenario.name}: did not save the chosen provider`)
     yield* ensure(document.providers.custom.apiKey === scenario.key, `${scenario.name}: incorrect credential in config`)
+
+    yield* ensure(document.permissions?.transcriptNotes.enabled === scenario.notes, `${scenario.name}: did not save the transcript notes answer`)
 
     if (scenario.key !== undefined) yield* ensure(!result.output.includes(scenario.key), "setup displayed a credential")
 

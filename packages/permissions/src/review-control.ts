@@ -21,7 +21,7 @@ const decodeHarnessControl = Schema.decodeUnknownEffect(Schema.UndefinedOr(Harne
 
 const ControlDocument = Schema.Struct({
   permissions: Schema.optionalKey(Schema.Struct({
-    transcriptNotes: Schema.optionalKey(Schema.Boolean),
+    transcriptNotes: Schema.optionalKey(Schema.Struct({ enabled: Schema.optionalKey(Schema.Boolean) })),
     opencode: Schema.optionalKey(Schema.Unknown),
     claude: Schema.optionalKey(Schema.Unknown),
   })),
@@ -41,7 +41,7 @@ const decodeControls = Effect.fn("ReviewControl.decode")(function*(raw: string) 
     const document = yield* Schema.decodeUnknownEffect(ControlDocument)(value)
 
     return { permissions: {
-      transcriptNotes: document.permissions?.transcriptNotes ?? false,
+      transcriptNotes: document.permissions?.transcriptNotes?.enabled ?? false,
       opencode: yield* decodeHarnessControl(document.permissions?.opencode),
       claude: yield* decodeHarnessControl(document.permissions?.claude),
     } }

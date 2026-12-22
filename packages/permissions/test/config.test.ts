@@ -104,9 +104,14 @@ describe("Jevvy configuration", () => {
   }))
 
   it.effect.each([undefined, false, true])("loads default-off transcript notes %s", (transcriptNotes) => Effect.gen(function*() {
-    const config = yield* withConfigFile(JSON.stringify({ provider: "typesafe", permissions: { transcriptNotes } }), load)
+    const config = yield* withConfigFile(JSON.stringify({ provider: "typesafe", permissions: { transcriptNotes: { enabled: transcriptNotes } } }), load)
 
     expect(config).toMatchObject({ kind: "shipped-policy", transcriptNotes: transcriptNotes ?? false })
+  }))
+
+  it.effect("rejects a bare transcript notes switch", () => Effect.gen(function*() {
+    const config = yield* withConfigFile(JSON.stringify({ provider: "typesafe", permissions: { transcriptNotes: true } }), load)
+    expect(config.kind).toBe("invalid")
   }))
 
   it.effect("rejects the unshipped nested history shape", () => Effect.gen(function*() {

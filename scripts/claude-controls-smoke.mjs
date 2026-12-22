@@ -163,7 +163,7 @@ try {
 
   await permission($, request, respond({}))
   ensure(reviews === 0 && forwarded.at(-1) === request, "notes OFF must leave the permission hook path untouched")
-  writeFileSync(config, '{"permissions":{"transcriptNotes":true}}', { mode: 0o600 })
+  writeFileSync(config, '{"permissions":{"transcriptNotes":{"enabled":true}}}', { mode: 0o600 })
   await refresh()
   ensure((await permission($, request, respond({}))).decision.behavior === "allow", "a reviewed approval must reach the host")
   ensure(reviews === 1 && forwarded.at(-1).jevvy_reviewed === true, "a noted review must tell the command hook not to review again")
@@ -184,7 +184,7 @@ try {
   }
 
   ensure(logs.length === logged, "a failed noted review must not log")
-  writeFileSync(config, '{"permissions":{"transcriptNotes":true,"claude":{"enabled":false}}}', { mode: 0o600 })
+  writeFileSync(config, '{"permissions":{"transcriptNotes":{"enabled":true},"claude":{"enabled":false}}}', { mode: 0o600 })
   await refresh()
   await permission($, request, respond({}))
   ensure(forwarded.at(-1) === request, "review OFF must leave the permission hook path untouched")

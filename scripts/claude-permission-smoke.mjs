@@ -195,7 +195,7 @@ const run = async (name, options = {}) => {
   writeFileSync(jevvyPath, JSON.stringify({
     provider: "custom", providers: { custom: { endpoint: `${endpoint}/decisions`, model: "fixture" } },
     metrics: { enabled: options.metrics ?? true },
-    permissions: { timeoutMs: 2000, claude: { enabled: options.enabled ?? true }, transcriptNotes: options.note !== undefined, reviewAskPatterns: options.nominations ?? { claude: ["Bash(echo jevvy-*)"] } },
+    permissions: { timeoutMs: 2000, claude: { enabled: options.enabled ?? true }, transcriptNotes: { enabled: options.note !== undefined }, reviewAskPatterns: options.nominations ?? { claude: ["Bash(echo jevvy-*)"] } },
   }))
 
   if (options.unsafeRoot === true) chmodSync(join(xdg, "jevvy"), 0o755)

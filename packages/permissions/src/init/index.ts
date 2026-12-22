@@ -2,6 +2,7 @@ import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
+import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Redacted from "effect/Redacted"
 import * as Schema from "effect/Schema"
@@ -66,6 +67,7 @@ export type InitProvider =
 export interface InitPlan {
   readonly harnesses: readonly InitHarness[]
   readonly provider: InitProvider
+  readonly transcriptNotes?: boolean
 }
 
 export interface InitResult {
@@ -226,25 +228,56 @@ const formattingOptions = {
 
 const ConfigRoot = Schema.Record(Schema.String, Schema.Unknown)
 
-type ConfigEditValue = string | Readonly<Record<string, string>> | undefined
+type ConfigEditValue = string | boolean | { readonly [key: string]: string | boolean | { readonly enabled: boolean } } | undefined
 
 const updateJsonc = (raw: string, path: readonly string[], value: ConfigEditValue): string =>
   applyEdits(raw, modify(raw, [...path], value, { formattingOptions }))
 
+const TranscriptNotesConfig = Schema.Struct({
+  permissions: Schema.Struct({ transcriptNotes: Schema.Struct({ enabled: Schema.Boolean }) }),
+})
+
+const savedTranscriptNotes = (document: unknown): boolean | undefined =>
+  Option.getOrUndefined(Schema.decodeUnknownOption(TranscriptNotesConfig)(document))?.permissions.transcriptNotes.enabled
+
+export const transcriptNotesDefault = (existing: string | undefined): boolean =>
+  existing !== undefined && savedTranscriptNotes(parse(existing, [], { allowTrailingComma: true })) === true
+
+const updateTranscriptNotes = Effect.fn("Init.updateTranscriptNotes")(function*(
+  raw: string,
+  document: typeof ConfigRoot.Type,
+  enabled: boolean,
+): Effect.fn.Return<string, InitError> {
+  if ((savedTranscriptNotes(document) ?? false) === enabled) return raw
+
+  if (document.permissions === undefined) return updateJsonc(raw, ["permissions"], { transcriptNotes: { enabled } })
+
+  if (!Schema.is(ConfigRoot)(document.permissions)) {
+    return yield* new InitError({
+      operation: "validate-plan",
+      message: "Existing permissions setting must be an object; fix it before running init. Your config was not changed",
+    })
+  }
+
+  return Schema.is(ConfigRoot)(document.permissions.transcriptNotes)
+    ? updateJsonc(raw, ["permissions", "transcriptNotes", "enabled"], enabled)
+    : updateJsonc(raw, ["permissions", "transcriptNotes"], { enabled })
+})
+
 export const renderJevvyConfig = Effect.fn("Init.renderJevvyConfig")(function*(
   existing: string | undefined,
   provider: InitProvider,
+  transcriptNotes?: boolean,
 ): Effect.fn.Return<string, InitError> {
   const settings = providerSettings(provider)
 
   if (existing === undefined) {
-    const document = settings === undefined
-      ? { $schema: CONFIG_SCHEMA, provider: provider.provider }
-      : {
-          $schema: CONFIG_SCHEMA,
-          provider: provider.provider,
-          providers: { [provider.provider]: settings },
-        }
+    const document = {
+      $schema: CONFIG_SCHEMA,
+      provider: provider.provider,
+      ...(settings === undefined ? {} : { providers: { [provider.provider]: settings } }),
+      ...(transcriptNotes === true ? { permissions: { transcriptNotes: { enabled: true } } } : {}),
+    }
 
     return `${JSON.stringify(document, null, 2)}\n`
   }
@@ -323,6 +356,8 @@ export const renderJevvyConfig = Effect.fn("Init.renderJevvyConfig")(function*(
     updated = updateJsonc(updated, ["providers", provider.provider], provider.provider === "laya" ? settings ?? {} : settings)
   }
 
+  if (transcriptNotes !== undefined) updated = yield* updateTranscriptNotes(updated, document, transcriptNotes)
+
   return updated.endsWith("\n") ? updated : `${updated}\n`
 })
 
@@ -338,7 +373,7 @@ export const initializeJevvy = Effect.fn("Init.initializeJevvy")(function*(
   }
 
   const platform = yield* InitPlatform
-  yield* platform.updateConfig(configPath, (existing) => renderJevvyConfig(existing, plan.provider))
+  yield* platform.updateConfig(configPath, (existing) => renderJevvyConfig(existing, plan.provider, plan.transcriptNotes))
   yield* Effect.forEach(plan.harnesses, platform.installHarness, { concurrency: 1, discard: true })
 
   return {

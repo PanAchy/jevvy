@@ -20,7 +20,7 @@ Jevvy Permissions reads one global file at `~/.config/jevvy/jevvy.jsonc`. Projec
 | `permissions.reviewAskPatterns` | `{ "opencode": [], "claude": [] }` | Host-scoped ask-rule nominations by exact string. See [Delegate ask rules](review-asks.md). |
 | `permissions.opencode.enabled` | `true` | Turn auto-review on or off for OpenCode. `/jevvy` updates this setting. |
 | `permissions.claude.enabled` | `true` | Turn auto-review on or off for Claude Code. `/jevvy` updates this setting. |
-| `permissions.transcriptNotes` | `false` | Show a one-line note for each review. See [Transcript notes](#transcript-notes). |
+| `permissions.transcriptNotes.enabled` | `false` | Show a one-line note for each review. See [Transcript notes](#transcript-notes). |
 | `metrics.enabled` | `false` | Opt in to local review history. See [Review history](#review-history). |
 
 ## Providers and presets
@@ -106,7 +106,7 @@ The skill runs `jevvy-calibrate` against the bundled baseline and optional custo
 
 ## Transcript notes
 
-Notes are off by default and work on every platform, including Windows. Set `permissions.transcriptNotes` to `true` to see what Jevvy did with each shell permission request:
+Notes are off by default and work on every platform, including Windows. Answer yes during `npx @jevvy/permissions init`, or set `permissions.transcriptNotes.enabled` to `true`, to see what Jevvy did with each shell permission request:
 
 | Note | Meaning |
 | ---- | ------- |

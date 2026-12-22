@@ -79,7 +79,7 @@ const JevvyConfigSchema = Schema.Struct({
   permissions: Schema.Struct({
     timeoutMs: Schema.optionalKey(Schema.Number.check(Schema.isFinite(), Schema.isGreaterThan(0))),
     reviewAskPatterns: ReviewAskPatternSettings.pipe(Schema.withDecodingDefaultKey(Effect.sync(() => ({})))),
-    transcriptNotes: Schema.optionalKey(Schema.Boolean),
+    transcriptNotes: Schema.optionalKey(Schema.Struct({ enabled: Schema.optionalKey(Schema.Boolean) })),
     questions: Schema.optionalKey(ApprovalQuestions),
     opencode: Schema.optionalKey(HarnessReviewConfig),
     claude: Schema.optionalKey(HarnessReviewConfig),
@@ -269,7 +269,7 @@ const load = Effect.fn("JevvyConfig.load")(function*(path: string, environment: 
   const selection = yield* providerSelection(document.value, environmentKeys)
   const timeoutMs = document.value.permissions?.timeoutMs ?? 5_000
   const historyEnabled = document.value.metrics?.enabled ?? false
-  const transcriptNotes = document.value.permissions.transcriptNotes ?? false
+  const transcriptNotes = document.value.permissions.transcriptNotes?.enabled ?? false
 
   const reviewAskPatterns = document.value.permissions.reviewAskPatterns
 

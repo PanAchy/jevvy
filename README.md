@@ -93,6 +93,6 @@ Jevvy reads one global file at `~/.config/jevvy/jevvy.jsonc`. Project repositori
 }
 ```
 
-To see what Jevvy did with each request, set `permissions.transcriptNotes` to `true`. See [Transcript notes](https://github.com/PanAchy/jevvy/blob/main/guides/configuration.md#transcript-notes).
+To see what Jevvy did with each request, turn on transcript notes during `init` or set `permissions.transcriptNotes.enabled` to `true`. See [Transcript notes](https://github.com/PanAchy/jevvy/blob/main/guides/configuration.md#transcript-notes).
 
 Settings, approval questions, calibration, and history operation live in [Configuration](https://github.com/PanAchy/jevvy/blob/main/guides/configuration.md).

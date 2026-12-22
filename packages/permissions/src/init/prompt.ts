@@ -11,6 +11,7 @@ import { CloudflareAccountID, DEFAULT_LAYA_ENDPOINT, DEFAULT_LAYA_MODEL } from "
 import type { CloudflareModel } from "../core.ts"
 import { providerDisplayName, providerSetupChoices } from "../providers.ts"
 import type { InitHarness, InitPlan, InitProvider, InitResult } from "./index.ts"
+import { transcriptNotesDefault } from "./index.ts"
 import { showInitSection } from "./theme.ts"
 
 type ProviderName = InitProvider["provider"]
@@ -322,6 +323,7 @@ export const initPlanSummary = (plan: InitPlan, configPath: string): string => [
   ...(plan.provider.apiKey !== undefined
     ? [plan.provider.provider === "microsoft" ? "Azure API key: saved in private config" : "Bearer key: saved in private config"]
     : []),
+  ...(plan.transcriptNotes === undefined ? [] : [`Transcript notes: ${plan.transcriptNotes ? "on" : "off"}`]),
 ].join("\n")
 
 export const layaNextSteps = (result: InitResult): string => {
@@ -361,7 +363,13 @@ export const promptInitPlan = Effect.fn("Init.promptPlan")(function*(configPath:
   })
 
   const provider = yield* promptProvider(providerName, layaPromptDefaults(existing))
-  const plan = { harnesses, provider }
+
+  const transcriptNotes = yield* Controls.confirm({
+    message: "Show a transcript note for each review (approved, abstained, or skipped)?",
+    initial: transcriptNotesDefault(existing),
+  })
+
+  const plan = { harnesses, provider, transcriptNotes }
   yield* showInitSection("Review setup", initPlanSummary(plan, configPath))
 
   if (provider.provider === "laya") {

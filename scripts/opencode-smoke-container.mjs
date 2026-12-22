@@ -240,7 +240,7 @@ await withPermissionSmoke(project, async (endpoint, exercise, reviewAskPatterns,
   writeFileSync(join(root, "jevvy.jsonc"), `${JSON.stringify({
     provider: "custom",
     providers: { custom: { endpoint, model: "smoke-model" } },
-    permissions: { reviewAskPatterns, transcriptNotes },
+    permissions: { reviewAskPatterns, transcriptNotes: { enabled: transcriptNotes === true } },
   }, null, 2)}\n`, { mode: 0o600 })
 
   await inspectPlugin(permissionPort++, undefined, exercise)

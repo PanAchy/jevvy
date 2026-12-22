@@ -14,6 +14,7 @@ import {
   initializeJevvy,
   InitPlatform,
   renderJevvyConfig,
+  transcriptNotesDefault,
 } from "../src/init/index.ts"
 import {
   harnessPrompt,
@@ -272,6 +273,36 @@ describe("Jevvy initializer", () => {
     expect(document.permissions.questions.safe.threshold).toBe(0.1)
     expect(document.permissions.reviewAskPatterns).toEqual({ opencode: ["*", "npm run *"], claude: ["Bash(git *)"] })
   }))
+
+  it.effect.each([
+    [undefined, true, { transcriptNotes: { enabled: true } }],
+    [undefined, false, undefined],
+    ["{}", false, undefined],
+    ["{}", true, { transcriptNotes: { enabled: true } }],
+    ['{ "permissions": { "timeoutMs": 9000 } }', true, { timeoutMs: 9000, transcriptNotes: { enabled: true } }],
+    ['{ "permissions": { "transcriptNotes": { "enabled": true } } }', false, { transcriptNotes: { enabled: false } }],
+    ['{ "permissions": { "transcriptNotes": { "enabled": true } } }', undefined, { transcriptNotes: { enabled: true } }],
+    ['{ "permissions": { "transcriptNotes": true } }', true, { transcriptNotes: { enabled: true } }],
+  ] as const)("writes the transcript notes answer into %s when %s", ([existing, answer, expected]) => Effect.gen(function*() {
+    const rendered = yield* renderJevvyConfig(existing, { provider: "zen", apiKey: Redacted.make("secret") }, answer)
+
+    expect(parse(rendered).permissions).toEqual(expected)
+  }))
+
+  it.effect("keeps comments and refuses a non-object permissions setting", () => Effect.gen(function*() {
+    const provider = { provider: "zen", apiKey: Redacted.make("secret") } as const
+    const rendered = yield* renderJevvyConfig('{\n  // mine\n  "permissions": { "transcriptNotes": { /* note */ "enabled": false } }\n}', provider, true)
+    expect(rendered).toContain("// mine")
+    expect(rendered).toContain("/* note */")
+    const error = yield* renderJevvyConfig('{ "permissions": 1 }', provider, true).pipe(Effect.flip)
+    expect(error.message).toContain("Your config was not changed")
+  }))
+
+  it("uses the saved transcript notes choice as the prompt default", () => {
+    expect(transcriptNotesDefault(undefined)).toBe(false)
+    expect(transcriptNotesDefault("not JSONC")).toBe(false)
+    expect(transcriptNotesDefault('{ "permissions": { "transcriptNotes": { "enabled": true }, } }')).toBe(true)
+  })
 
   it.effect("does not carry another model's questions into Laya", () => Effect.gen(function*() {
     const existing = JSON.stringify({
