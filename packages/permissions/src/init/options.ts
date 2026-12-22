@@ -1,13 +1,12 @@
 import * as Effect from "effect/Effect"
-import * as Option from "effect/Option"
 import * as Redacted from "effect/Redacted"
 import * as Schema from "effect/Schema"
-import { parse } from "jsonc-parser"
-import { CloudflareAccountID, CloudflareModel, DEFAULT_CLOUDFLARE_MODEL, DEFAULT_LAYA_ENDPOINT, DEFAULT_LAYA_MODEL, JevProvider } from "../core.ts"
+import { CloudflareAccountID, CloudflareModel, DEFAULT_CLOUDFLARE_MODEL, DEFAULT_LAYA_ENDPOINT, DEFAULT_LAYA_MODEL } from "../core.ts"
 import { providerApiKeyEnvironment, providerDisplayName, providerSetupChoices } from "../providers.ts"
 import { InitError } from "./index.ts"
 import type { InitHarness, InitPlan, InitProvider, SavedProvider } from "./index.ts"
 import { endpointError, layaEndpointError, microsoftEndpointError } from "./prompt.ts"
+import { readSavedProvider } from "./saved-provider.ts"
 
 /** Answers given on the command line, for setup without prompts. */
 export interface InitOptions {
@@ -20,34 +19,7 @@ export interface InitOptions {
   readonly transcriptNotes?: boolean
 }
 
-const SavedSettings = Schema.Struct({
-  apiKey: Schema.optionalKey(Schema.NonEmptyString),
-  opencodeCredential: Schema.optionalKey(Schema.NonEmptyString),
-  endpoint: Schema.optionalKey(Schema.String),
-  model: Schema.optionalKey(Schema.String),
-  accountId: Schema.optionalKey(Schema.String),
-})
-
-const SavedConfig = Schema.Struct({
-  provider: Schema.optionalKey(JevProvider),
-  providers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
-})
-
 const fail = (message: string) => new InitError({ operation: "validate-plan", message: `${message} Nothing was changed.` })
-
-const readSaved = (existing: string | undefined, selected: InitProvider["provider"] | undefined) => {
-  const config = existing === undefined ? undefined : Option.getOrUndefined(
-    Schema.decodeUnknownOption(SavedConfig)(parse(existing, [], { allowTrailingComma: true })),
-  )
-
-  const provider = selected ?? config?.provider
-
-  const settings = provider === undefined ? undefined : Option.getOrUndefined(
-    Schema.decodeUnknownOption(SavedSettings)(config?.providers?.[provider]),
-  )
-
-  return { provider, settings }
-}
 
 const requireEndpoint = (value: string | undefined, check: (value: string | undefined) => string | undefined): Effect.Effect<string, InitError> => {
   const error = check(value)
@@ -78,7 +50,7 @@ export const planFromOptions = Effect.fn("Init.planFromOptions")(function*(
 ): Effect.fn.Return<InitPlan, InitError> {
   if (options.harnesses.length === 0) return yield* fail("Choose where to install Jevvy with --harness opencode, --harness claude, or both.")
 
-  const { provider, settings: saved } = readSaved(existing, options.provider)
+  const { provider, settings: saved, usableBy } = readSavedProvider(existing, options.provider)
 
   if (provider === undefined) {
     return yield* fail(`Choose a provider with --provider: ${providerSetupChoices.map(({ value }) => value).join(", ")}.`)
@@ -94,13 +66,7 @@ export const planFromOptions = Effect.fn("Init.planFromOptions")(function*(
   const changesSettings = options.endpoint !== undefined || options.model !== undefined
     || options.accountId !== undefined || options.apiKeyEnv !== undefined
 
-  const keyless = provider === "custom" || provider === "laya"
-
-  // An OpenCode credential is not available to Claude Code.
-  const hasSavedKey = saved?.apiKey !== undefined
-    || saved?.opencodeCredential !== undefined && !options.harnesses.includes("claude")
-
-  if (saved !== undefined && !changesSettings && (keyless || hasSavedKey)) return plan({ provider, saved: true })
+  if (!changesSettings && usableBy(options.harnesses)) return plan({ provider, saved: true })
 
   const endpoint = options.endpoint ?? saved?.endpoint
 

@@ -11,8 +11,9 @@ import { InitPlatform } from "../src/init/index.ts"
 import { removeShellAsk } from "../src/init/opencode-shell.ts"
 import { executeRemove, removalFromOptions } from "../src/init/remove-cli.ts"
 import type { RemoveOptions } from "../src/init/remove-cli.ts"
-import { jevvyPluginSpecs, RemoveError, RemovePlatform } from "../src/init/remove.ts"
+import { RemoveError, RemovePlatform } from "../src/init/remove.ts"
 import type { RemovalState } from "../src/init/remove.ts"
+import { jevvyPluginSpecs } from "../src/init/installed.ts"
 
 const everywhere: RemovalState = { installed: ["opencode", "claude"], unchecked: [], hasConfig: true, hasHistory: true, hasShellAsk: true }
 

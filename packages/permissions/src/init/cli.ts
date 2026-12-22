@@ -6,7 +6,7 @@ import * as Flag from "effect/cli/Flag"
 import type * as Prompt from "effect/cli/Prompt"
 import { globalJevvyConfigPath } from "../config.ts"
 import { JevProvider } from "../core.ts"
-import { InitError, InitHarness, initializeJevvy, InitPlatform, savedReviewAskPatterns } from "./index.ts"
+import { checkExistingConfig, InitError, InitHarness, initializeJevvy, InitPlatform, savedReviewAskPatterns } from "./index.ts"
 import type { InitPlan, InitResult } from "./index.ts"
 import { planFromOptions } from "./options.ts"
 import type { InitOptions } from "./options.ts"
@@ -48,6 +48,7 @@ export const executeInit = Effect.fn("InitCli.execute")(function*<R>(
 ) {
   const platform = yield* InitPlatform
   const existing = yield* platform.readConfig(configPath)
+  yield* checkExistingConfig(existing)
 
   const plan = yield* frontend.prompt(configPath, existing)
 

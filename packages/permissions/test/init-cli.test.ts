@@ -172,8 +172,7 @@ describe("Jevvy init command", () => {
       }))
 
       const real = yield* InitPlatform.pipe(Effect.provide(InitPlatform.layer.pipe(Layer.provide([
-        FileSystem.layerNoop({}), Path.layer,
-        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        NodeServices.layer.pipe(Layer.merge(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner))),
       ]))))
 
       const platform = recordingPlatform(events, { inspectHarness: real.inspectHarness, installHarness: real.installHarness })
@@ -191,7 +190,7 @@ describe("Jevvy init command", () => {
       const code = yield* executeInit(ui, "preview.jsonc").pipe(Effect.provideService(InitPlatform, platform))
 
       expect(code).toBe(0)
-      expect(events).toEqual(["read", "command:opencode --version", "override", "progress", "write", "command:opencode plugin add @jevvy/permissions", "result:zen"])
+      expect(events).toEqual(["read", "command:opencode --version", "override", "progress", "write", "command:opencode debug paths", "command:opencode plugin add @jevvy/permissions", "result:zen"])
     }))
   }
 
@@ -411,7 +410,39 @@ describe("Jevvy init command", () => {
     const code = yield* executeInit(frontend(() => Effect.succeed(planFor(["opencode"])), events), "preview.jsonc").pipe(Effect.provideService(InitPlatform, platform))
 
     expect(code).toBe(1)
-    expect(events).toEqual(["read", "inspect:opencode", "progress", "write", "error:installer failed"])
+    expect(events.slice(0, 4)).toEqual(["read", "inspect:opencode", "progress", "write"])
+    expect(events[4]).toContain("error:installer failed.\nYour settings are saved")
+  }))
+
+  it.effect("sets up the other harness when one installer fails, and says so", () => Effect.gen(function*() {
+    const events: string[] = []
+
+    const platform = recordingPlatform(events, {
+      inspectShellReview: () => Effect.succeed("never-asks"),
+      installHarness: (harness) => harness === "claude"
+        ? new InitError({ operation: "install-claude-plugin", message: "Claude failed" })
+        : Effect.sync(() => { events.push(`install:${harness}`) }),
+    })
+
+    const code = yield* executeInit(frontend(() => Effect.succeed(planFor(["claude", "opencode"])), events), "preview.jsonc").pipe(Effect.provideService(InitPlatform, platform))
+
+    expect(code).toBe(1)
+    expect(events).toContain("install:opencode")
+    expect(events).toContain("enable-shell-review")
+    expect(events.at(-1)).toContain("error:Claude failed.\nOpenCode is set up.")
+  }))
+
+  it.effect.each([
+    ['{ "provider": ', "not valid JSONC near line 1"],
+    ['{ "provider": "zen", "permisions": {} }', "permisions is not a known setting"],
+  ] as const)("reports a broken config before asking anything: %s", ([existing, expected]) => Effect.gen(function*() {
+    const events: string[] = []
+    const platform = recordingPlatform(events, { readConfig: () => Effect.succeed(existing) })
+    const code = yield* executeInit(frontend(() => Effect.die("should not prompt"), events), "preview.jsonc").pipe(Effect.provideService(InitPlatform, platform))
+
+    expect(code).toBe(1)
+    expect(events).toHaveLength(1)
+    expect(events[0]).toContain(expected)
   }))
 
   it.effect("treats terminal cancellation as a clean exit without writes or installs", () => Effect.gen(function*() {

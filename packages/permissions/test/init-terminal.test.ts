@@ -20,7 +20,7 @@ describe("Effect-native setup terminal", () => {
     expect(plan?.provider.provider).toBe("zen")
     expect(plan?.transcriptNotes).toBe(false)
 
-    if (plan?.provider.apiKey === undefined) throw new Error("Expected a key")
+    if (plan === undefined || "saved" in plan.provider || plan.provider.apiKey === undefined) throw new Error("Expected a key")
     expect(Redacted.value(plan.provider.apiKey)).toBe("demo-secret")
     const output = ui.output()
     expect(output).not.toContain("demo-secret")
@@ -69,6 +69,19 @@ describe("Effect-native setup terminal", () => {
     expect(ui.output()).toContain("Transcript notes: on")
   }))
 
+  it.effect("offers the saved provider first and keeps its settings by default", () => Effect.gen(function*() {
+    const ui = scriptedTerminal([[enter], [enter], [enter], [enter], [enter]])
+    const existing = '{ "provider": "vercel", "providers": { "vercel": { "apiKey": "saved-secret" } } }'
+
+    const plan = yield* promptInitPlan("/isolated/jevvy.jsonc", existing).pipe(
+      Effect.provideService(Terminal.Terminal, ui.terminal), Effect.provide(NodeServices.layer),
+    )
+
+    expect(plan?.provider).toEqual({ provider: "vercel", saved: true })
+    expect(ui.output()).toContain("Provider settings: kept as saved")
+    expect(ui.output()).not.toContain("saved-secret")
+  }))
+
   it.effect("returns a typed cancellation when terminal input ends", () => Effect.gen(function*() {
     const ui = scriptedTerminal([[]])
 
@@ -90,7 +103,7 @@ describe("Effect-native setup terminal", () => {
 
     expect(plan?.provider.provider).toBe("openai")
 
-    if (plan?.provider.apiKey === undefined) throw new Error("Expected an OpenAI key")
+    if (plan === undefined || "saved" in plan.provider || plan.provider.apiKey === undefined) throw new Error("Expected an OpenAI key")
 
     expect(Redacted.value(plan.provider.apiKey)).toBe("openai-secret")
 

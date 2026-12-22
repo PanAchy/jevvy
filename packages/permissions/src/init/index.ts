@@ -1,3 +1,4 @@
+import * as Console from "effect/Console"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
@@ -5,6 +6,7 @@ import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Redacted from "effect/Redacted"
+import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import type * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
@@ -12,20 +14,17 @@ import { applyEdits, modify, parse } from "jsonc-parser"
 import type { ParseError } from "jsonc-parser"
 import { DEFAULT_LAYA_ENDPOINT, DEFAULT_LAYA_MODEL } from "../core.ts"
 import type { CloudflareModel } from "../core.ts"
-import { LayaPolicy } from "../config.ts"
+import { findConfigProblem, LayaPolicy } from "../config.ts"
 import { createConfigFile } from "../config-file.ts"
 import { inspectHarness } from "./preflight.ts"
-import { harnessCommand } from "./harness-command.ts"
+import { harnessCommand, readHarness } from "./harness-command.ts"
+import { claudeInstall, CLAUDE_MARKETPLACE, CLAUDE_PLUGIN, OPENCODE_PLUGIN, opencodePlugins } from "./installed.ts"
 import { enableShellReview, inspectShellReview } from "./opencode-shell.ts"
 import type { ShellReviewMode } from "../opencode/ask-rule.ts"
 
 const CONFIG_SCHEMA = "https://raw.githubusercontent.com/PanAchy/jevvy/main/config.schema.json"
 
-const OPENCODE_PLUGIN = "@jevvy/permissions"
-
-const CLAUDE_MARKETPLACE = "PanAchy/jevvy"
-
-const CLAUDE_PLUGIN = "jevvy-permissions@jevvy"
+const CLAUDE_MARKETPLACE_SOURCE = "PanAchy/jevvy"
 
 type InstallOperation =
   | "install-opencode"
@@ -35,6 +34,11 @@ type InstallOperation =
 export const InitHarness = Schema.Literals(["opencode", "claude"])
 
 export type InitHarness = typeof InitHarness.Type
+
+export const harnessLabels = {
+  opencode: "OpenCode",
+  claude: "Claude Code",
+} satisfies Readonly<Record<InitHarness, string>>
 
 export type InitProvider =
   | {
@@ -162,9 +166,22 @@ export class InitPlatform extends Context.Service<InitPlatform, {
         }
       })
 
+      const services = Context.make(FileSystem.FileSystem, fs).pipe(
+        Context.add(Path.Path, paths), Context.add(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      )
+
+      /** Hosts leave an existing install at its old version, so ask for the newest one. A failure keeps the working install. */
+      const updateExisting = Effect.fn("InitPlatform.updateExisting")(function*(harness: InitHarness, args: readonly string[], retries: number) {
+        const updated = yield* readHarness(harness, args, retries).pipe(Effect.provide(services))
+
+        if (Option.isNone(updated)) yield* Console.log(`Could not check for a newer Jevvy version. To check yourself, run: ${harness} ${args.join(" ")}`)
+      })
+
       const installHarness = Effect.fn("InitPlatform.installHarness")(function*(harness: InitHarness) {
         if (harness === "opencode") {
-          return yield* runInstaller(
+          const before = Option.getOrElse(yield* opencodePlugins().pipe(Effect.provide(services)), (): readonly string[] => [])
+
+          yield* runInstaller(
             "install-opencode",
             "OpenCode could not install the Jevvy plugin",
             harnessCommand(
@@ -173,17 +190,35 @@ export class InitPlatform extends Context.Service<InitPlatform, {
               { inherit: true },
             ),
           )
+
+          for (const pinned of before.filter((spec) => spec !== OPENCODE_PLUGIN)) {
+            yield* runInstaller(
+              "install-opencode",
+              `OpenCode could not remove the older ${pinned}`,
+              harnessCommand("opencode", ["plugin", "remove", pinned], { inherit: true }),
+            )
+          }
+
+          // OpenCode reports plugins as missing until it has loaded them, so this one needs retries.
+          if (before.includes(OPENCODE_PLUGIN)) yield* updateExisting("opencode", ["plugin", "update", OPENCODE_PLUGIN], 4)
+
+          return
         }
+
+        const before = Option.getOrUndefined(yield* claudeInstall().pipe(Effect.provide(services)))
 
         yield* runInstaller(
           "install-claude-marketplace",
           "Claude Code could not add the Jevvy marketplace",
           harnessCommand(
             "claude",
-            ["plugin", "marketplace", "add", "--scope", "user", CLAUDE_MARKETPLACE],
+            ["plugin", "marketplace", "add", "--scope", "user", CLAUDE_MARKETPLACE_SOURCE],
             { inherit: true },
           ),
         )
+
+        // Adding a known marketplace does not refresh it.
+        if (before?.marketplace === true) yield* updateExisting("claude", ["plugin", "marketplace", "update", CLAUDE_MARKETPLACE], 1)
 
         yield* runInstaller(
           "install-claude-plugin",
@@ -194,11 +229,9 @@ export class InitPlatform extends Context.Service<InitPlatform, {
             { inherit: true },
           ),
         )
-      })
 
-      const services = Context.make(FileSystem.FileSystem, fs).pipe(
-        Context.add(Path.Path, paths), Context.add(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      )
+        if (before?.plugin === true) yield* updateExisting("claude", ["plugin", "update", "--scope", "user", CLAUDE_PLUGIN], 1)
+      })
 
       return InitPlatform.of({ readConfig, updateConfig, installHarness,
         inspectShellReview: (reviewAskPatterns) => inspectShellReview(reviewAskPatterns).pipe(Effect.provide(services)),
@@ -291,6 +324,11 @@ const updateTranscriptNotes = Effect.fn("Init.updateTranscriptNotes")(function*(
   return Schema.is(ConfigRoot)(document.permissions.transcriptNotes)
     ? updateJsonc(raw, ["permissions", "transcriptNotes", "enabled"], enabled)
     : updateJsonc(raw, ["permissions", "transcriptNotes"], { enabled })
+})
+
+const invalidExistingConfig = (problem: string) => new InitError({
+  operation: "parse-config",
+  message: `Your saved Jevvy config has a problem: ${problem}. Fix it, then run setup again. Your config was not changed`,
 })
 
 export const renderJevvyConfig = Effect.fn("Init.renderJevvyConfig")(function*(
@@ -389,7 +427,18 @@ export const renderJevvyConfig = Effect.fn("Init.renderJevvyConfig")(function*(
 
   if (transcriptNotes !== undefined) updated = yield* updateTranscriptNotes(updated, document, transcriptNotes)
 
+  const problem = yield* findConfigProblem(updated)
+
+  if (problem !== undefined) return yield* invalidExistingConfig(problem.message)
+
   return updated.endsWith("\n") ? updated : `${updated}\n`
+})
+
+/** Stops before any question when setup could not save the answers. Setup itself replaces provider settings. */
+export const checkExistingConfig = Effect.fn("Init.checkExistingConfig")(function*(existing: string | undefined): Effect.fn.Return<void, InitError> {
+  const problem = existing === undefined ? undefined : yield* findConfigProblem(existing)
+
+  if (problem !== undefined && problem.path[0] !== "provider" && problem.path[0] !== "providers") return yield* invalidExistingConfig(problem.message)
 })
 
 export const initializeJevvy = Effect.fn("Init.initializeJevvy")(function*(
@@ -405,11 +454,32 @@ export const initializeJevvy = Effect.fn("Init.initializeJevvy")(function*(
 
   const platform = yield* InitPlatform
   yield* platform.updateConfig(configPath, (existing) => renderJevvyConfig(existing, plan.provider, plan.transcriptNotes))
-  yield* Effect.forEach(plan.harnesses, platform.installHarness, { concurrency: 1, discard: true })
+
+  const installs = yield* Effect.forEach(plan.harnesses, (harness) => platform.installHarness(harness).pipe(
+    Effect.result, Effect.map((outcome) => ({ harness, outcome })),
+  ), { concurrency: 1 })
+
+  const installed = installs.filter(({ outcome }) => Result.isSuccess(outcome)).map(({ harness }) => harness)
+
+  const shellReview = plan.enableShellReview === true && installed.includes("opencode")
+    ? (yield* platform.enableShellReview) ? "reviewed" as const : "unknown" as const
+    : undefined
+
+  for (const { outcome } of installs) {
+    if (Result.isSuccess(outcome)) continue
+
+    return yield* new InitError({
+      operation: outcome.failure.operation,
+      cause: outcome.failure.cause,
+      message: [
+        ...installs.flatMap((install) => Result.isFailure(install.outcome) ? [`${install.outcome.failure.message}.`] : []),
+        ...installed.map((harness) => `${harnessLabels[harness]} is set up.`),
+        "Your settings are saved, so after fixing the problem above, run setup again to finish.",
+      ].join("\n"),
+    })
+  }
 
   const result = { configPath, harnesses: plan.harnesses, provider: plan.provider.provider }
 
-  if (plan.enableShellReview !== true) return result
-
-  return { ...result, shellReview: (yield* platform.enableShellReview) ? "reviewed" : "unknown" }
+  return shellReview === undefined ? result : { ...result, shellReview }
 })

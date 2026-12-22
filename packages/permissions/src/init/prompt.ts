@@ -11,7 +11,8 @@ import { CloudflareAccountID, DEFAULT_LAYA_ENDPOINT, DEFAULT_LAYA_MODEL } from "
 import type { CloudflareModel } from "../core.ts"
 import { providerDisplayName, providerSetupChoices } from "../providers.ts"
 import type { InitHarness, InitPlan, InitProvider, InitResult, SavedProvider, ShellReviewResult } from "./index.ts"
-import { transcriptNotesDefault } from "./index.ts"
+import { harnessLabels, transcriptNotesDefault } from "./index.ts"
+import { readSavedProvider } from "./saved-provider.ts"
 import { showInitSection } from "./theme.ts"
 
 type ProviderName = InitProvider["provider"]
@@ -55,11 +56,6 @@ type LayaSelectionDraft = {
   model?: string
   apiKey?: Redacted.Redacted<string>
 }
-
-export const harnessLabels = {
-  opencode: "OpenCode",
-  claude: "Claude Code",
-} satisfies Readonly<Record<InitHarness, string>>
 
 export const harnessPrompt = {
   message: "Which harnesses should use Jevvy Permissions?",
@@ -377,6 +373,12 @@ export const confirmShellReview = Effect.gen(function*() {
   return yield* Controls.confirm({ message: "Have OpenCode ask, so Jevvy can check commands first?", initial: false })
 })
 
+/** Puts the saved provider first, so accepting the defaults changes nothing. */
+export const providerChoices = (current: ProviderName | undefined): readonly Controls.Choice<ProviderName>[] => [
+  ...providerSetupChoices.filter(({ value }) => value === current).map((choice) => ({ ...choice, description: `current; ${choice.description}` })),
+  ...providerSetupChoices.filter(({ value }) => value !== current),
+]
+
 export const showInitPlan = Effect.fn("Init.showPlan")(function*(plan: InitPlan, configPath: string) {
   const { provider } = plan.provider
   yield* showInitSection("Review setup", initPlanSummary(plan, configPath))
@@ -395,12 +397,18 @@ export const promptInitPlan = Effect.fn("Init.promptPlan")(function*(configPath:
 
   const harnesses = yield* Controls.multiSelect<InitHarness>(harnessPrompt)
 
+  const current = readSavedProvider(existing).provider
+
   const providerName = yield* Controls.searchableSelect<ProviderName>({
     message: "Which decision provider should Jevvy use?",
-    choices: providerSetupChoices,
+    choices: providerChoices(current),
   })
 
-  const provider = yield* promptProvider(providerName, layaPromptDefaults(existing))
+  const keep = readSavedProvider(existing, providerName).usableBy(harnesses) && (yield* Controls.confirm({
+    message: `Keep your saved ${providerDisplayName(providerName)} settings?`, initial: true,
+  }))
+
+  const provider = keep ? { provider: providerName, saved: true as const } : yield* promptProvider(providerName, layaPromptDefaults(existing))
 
   const transcriptNotes = yield* Controls.confirm({
     message: "Show a transcript note for each review (approved, abstained, or skipped)?",
@@ -451,5 +459,8 @@ export const showInitResult = Effect.fn("Init.showResult")(function*(result: Ini
     return
   }
 
-  yield* showInitSection(`Jevvy Permissions is ready for ${result.harnesses.map((harness) => harnessLabels[harness]).join(", ")}`)
+  const idle = result.shellReview === "never-asks" || result.shellReview === "asks-you" || result.shellReview === "blocked"
+  const ready = result.harnesses.filter((harness) => harness !== "opencode" || !idle)
+
+  if (ready.length > 0) yield* showInitSection(`Jevvy Permissions is ready for ${ready.map((harness) => harnessLabels[harness]).join(", ")}`)
 })

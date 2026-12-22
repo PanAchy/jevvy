@@ -2,6 +2,10 @@
 
 Use `npx @jevvy/permissions init` for the guided path. This page covers setup without prompts, removal, manual installation, and the OpenCode Desktop indicator.
 
+## Update or change settings
+
+Run `npx @jevvy/permissions init` again. It updates Jevvy in the hosts you select, offers to keep your saved provider settings, and replaces an older pinned OpenCode version. Restart each host afterwards.
+
 ## Without prompts
 
 Add `--yes` and your choices to run setup from a script or a coding agent:
