@@ -55,7 +55,11 @@
   "overrides": {
     "solid-js@1.9.17": {
       "seroval": "1.6.12"
-    }
+    },
+    "glob": "^14.0.6",
+    "minimatch": "^11.0.8",
+    "parse5": "^8.1.1",
+    "vite": "^7.3.8"
   },
   "engines": {
     "node": ">=22.19.0"
