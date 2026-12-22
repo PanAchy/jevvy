@@ -1,6 +1,32 @@
 # Setup
 
-Use `npx @jevvy/permissions init` for the guided path. This page covers manual installation and the OpenCode Desktop indicator.
+Use `npx @jevvy/permissions init` for the guided path. This page covers setup without prompts, removal, manual installation, and the OpenCode Desktop indicator.
+
+## Without prompts
+
+Add `--yes` and your choices to run setup from a script or a coding agent:
+
+```bash
+npx @jevvy/permissions init --yes --harness opencode --harness claude --provider zen
+```
+
+The API key comes from your saved settings, or from the provider's environment variable (`OPENCODE_API_KEY` for Zen), and is saved to your private Jevvy config. Use `--api-key-env NAME` to read another variable. Rerunning keeps your saved provider settings. `npx @jevvy/permissions init --help` lists every option.
+
+For coding agents, `npx skills add PanAchy/jevvy --skill setup-permissions` installs a skill that covers setup and removal.
+
+## Remove
+
+```bash
+npx @jevvy/permissions remove
+```
+
+This uninstalls Jevvy from the hosts you choose. It then asks whether to delete:
+
+- your settings and saved API key
+- your review history, which cannot be recovered
+- the OpenCode rule that asks about every shell command, if you have it
+
+The answer to each defaults to no. Settings and history are shared, so they can be deleted only once no host uses Jevvy. Without prompts, use `--yes` with `--delete-config`, `--delete-history`, or `--remove-shell-ask`.
 
 ## OpenCode
 

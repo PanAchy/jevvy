@@ -66,9 +66,15 @@ export type InitProvider =
       readonly apiKey?: Redacted.Redacted<string>
     }
 
+/** Selects a provider whose saved settings stay exactly as they are. */
+export interface SavedProvider {
+  readonly provider: InitProvider["provider"]
+  readonly saved: true
+}
+
 export interface InitPlan {
   readonly harnesses: readonly InitHarness[]
-  readonly provider: InitProvider
+  readonly provider: InitProvider | SavedProvider
   readonly transcriptNotes?: boolean
   readonly enableShellReview?: boolean
 }
@@ -289,10 +295,10 @@ const updateTranscriptNotes = Effect.fn("Init.updateTranscriptNotes")(function*(
 
 export const renderJevvyConfig = Effect.fn("Init.renderJevvyConfig")(function*(
   existing: string | undefined,
-  provider: InitProvider,
+  provider: InitProvider | SavedProvider,
   transcriptNotes?: boolean,
 ): Effect.fn.Return<string, InitError> {
-  const settings = providerSettings(provider)
+  const settings = "saved" in provider ? undefined : providerSettings(provider)
 
   if (existing === undefined) {
     const document = {
@@ -338,7 +344,7 @@ export const renderJevvyConfig = Effect.fn("Init.renderJevvyConfig")(function*(
 
   let preserveLayaPolicy = false
 
-  if (provider.provider === "laya") {
+  if (!("saved" in provider) && provider.provider === "laya") {
     const providers = Schema.is(ConfigRoot)(document.providers) ? document.providers : undefined
     const previous = Schema.is(ConfigRoot)(providers?.laya) ? providers.laya : undefined
 
@@ -369,7 +375,9 @@ export const renderJevvyConfig = Effect.fn("Init.renderJevvyConfig")(function*(
   let updated = updateJsonc(existing, ["$schema"], CONFIG_SCHEMA)
   updated = updateJsonc(updated, ["provider"], provider.provider)
 
-  if (provider.provider === "laya" && preserveLayaPolicy) {
+  if ("saved" in provider) {
+    // The saved settings already fit this provider.
+  } else if (provider.provider === "laya" && preserveLayaPolicy) {
     for (const field of ["endpoint", "model", "apiKey"] as const) {
       updated = updateJsonc(updated, ["providers", "laya", field], settings?.[field])
     }

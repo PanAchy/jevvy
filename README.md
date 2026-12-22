@@ -39,6 +39,14 @@ npx @jevvy/permissions init
 
 The setup command configures a provider and installs Jevvy in the harnesses you select. For manual installation, older OpenCode versions, and the desktop indicator, see [Setup](https://github.com/PanAchy/jevvy/blob/main/guides/setup.md).
 
+To have your coding agent do it, paste this:
+
+```text
+Set up Jevvy Permissions for me by following https://raw.githubusercontent.com/PanAchy/jevvy/main/skills/setup-permissions/SKILL.md
+```
+
+To uninstall, run `npx @jevvy/permissions remove`. It asks before deleting your settings or review history.
+
 ## Supported providers
 
 Jevvy Permissions supports OpenCode Zen, TypeSafe AI, OpenRouter, Vercel AI Gateway, Microsoft Decision, Cloudflare Clef, Laya, and OpenAI. It also supports custom System One-compatible endpoints.
