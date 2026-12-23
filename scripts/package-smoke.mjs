@@ -112,6 +112,9 @@ try {
   const packedManifest = JSON.parse(execFileSync("tar", ["-xOzf", tarball, "package/package.json"], { encoding: "utf8" }))
   ensure(!Object.hasOwn(packedManifest, "scripts"), "packed permissions manifest contains scripts")
   ensure(!Object.hasOwn(packedManifest, "devDependencies"), "packed permissions manifest contains devDependencies")
+  ensure(!Object.hasOwn(packedManifest.dependencies ?? {}, "@opencode/plugin"), "packed permissions manifest still depends on @opencode/plugin")
+  ensure(packedManifest.peerDependencies?.["@opencode/plugin"] === "2.6.7", "packed permissions manifest is missing its optional @opencode/plugin peer")
+  ensure(packedManifest.peerDependenciesMeta?.["@opencode/plugin"]?.optional === true, "packed permissions manifest does not mark @opencode/plugin as an optional peer")
 
   const consumer = join(temporary, "consumer")
 
@@ -124,6 +127,8 @@ try {
   })
 
   const permissionsRoot = join(consumer, "node_modules", "@jevvy", "permissions")
+  ensure(!existsSync(join(consumer, "node_modules", "@opencode")), "clean permissions install pulled in @opencode packages")
+  ensure(!existsSync(join(permissionsRoot, "node_modules", "@opencode")), "packed permissions package nested @opencode packages")
   const coreBundle = join(permissionsRoot, "dist", "core.js")
   const claudeBundle = join(permissionsRoot, "dist", "claude-hook.js")
   const claudeManifest = JSON.parse(readFileSync(join(permissionsRoot, ".claude-plugin", "plugin.json"), "utf8"))
@@ -351,10 +356,6 @@ try {
     ensure(!existsSync(join(fixture, "jevvy.jsonc")), "history wrote provider configuration")
   }
 
-  const permissions = await import(pathToFileURL(join(permissionsRoot, "dist", "index.js")).href)
-
-  ensure(permissions.default.id === "jevvy.permissions", "installed permissions package is missing its OpenCode plugin")
-
   const setupHelp = execFileSync(process.execPath, [join(permissionsRoot, "bin", "jevvy.mjs"), "--help"], {
     cwd: consumer,
     encoding: "utf8",
@@ -393,6 +394,30 @@ try {
 
   ensure(calibrationPlan.meta === true, "installed calibration command did not emit a dry-run plan")
   ensure(calibrationPlan.calls > 0, "installed calibration command has an empty baseline")
+  ensure(!existsSync(join(consumer, "node_modules", "@opencode")), "non-OpenCode entrypoints installed @opencode packages")
+
+  runNpm([
+    "install",
+    "--no-audit",
+    "--no-fund",
+    "--no-save",
+    join(repo, "node_modules", "@opencode", "plugin"),
+    join(repo, "node_modules", "@opentui", "core"),
+    join(repo, "node_modules", "@opentui", "solid"),
+    join(repo, "node_modules", "solid-js"),
+  ], {
+    cwd: consumer,
+    env: npmEnvironment,
+    stdio: "pipe",
+  })
+
+  const permissions = await import(pathToFileURL(join(permissionsRoot, "dist", "index.js")).href)
+
+  ensure(permissions.default.id === "jevvy.permissions", "installed permissions package is missing its OpenCode plugin")
+
+  const tui = await import(pathToFileURL(join(permissionsRoot, "dist", "opencode", "tui.js")).href)
+
+  ensure(typeof tui.default?.id === "string" && tui.default.id.length > 0, "installed permissions package is missing its OpenCode TUI plugin")
 
   const dependencyTree = JSON.parse(
     runNpm(["ls", "effect", "@effect/platform-node", "@effect/platform-node-shared", "--all", "--json"], {
