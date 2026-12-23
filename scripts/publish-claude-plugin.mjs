@@ -22,8 +22,12 @@ const plugin = join(temporary, "plugin")
 
 const git = (...arguments_) => execFileSync("git", ["-C", plugin, ...arguments_], { encoding: "utf8" }).trim()
 
+const REGISTRY_WAIT_MS = 15 * 60_000
+
 const downloadPublishedPackage = async () => {
-  for (let attempt = 1; ; attempt++) {
+  const deadline = Date.now() + REGISTRY_WAIT_MS
+
+  while (true) {
     try {
       const [{ filename }] = JSON.parse(execFileSync("npm", ["pack", `@jevvy/permissions@${version}`, "--json"], { cwd: temporary, encoding: "utf8" }))
 
@@ -31,8 +35,8 @@ const downloadPublishedPackage = async () => {
 
       return join(temporary, "package")
     } catch (error) {
-      // A new version can take a moment to appear in the registry.
-      if (attempt === 10) throw error
+      // npm can take several minutes to serve a version it has accepted.
+      if (Date.now() >= deadline) throw error
 
       await delay(15_000)
     }
