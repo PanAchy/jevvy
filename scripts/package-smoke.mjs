@@ -113,7 +113,7 @@ try {
   ensure(!Object.hasOwn(packedManifest, "scripts"), "packed permissions manifest contains scripts")
   ensure(!Object.hasOwn(packedManifest, "devDependencies"), "packed permissions manifest contains devDependencies")
   ensure(!Object.hasOwn(packedManifest.dependencies ?? {}, "@opencode/plugin"), "packed permissions manifest still depends on @opencode/plugin")
-  ensure(packedManifest.peerDependencies?.["@opencode/plugin"] === "2.6.7", "packed permissions manifest is missing its optional @opencode/plugin peer")
+  ensure(packedManifest.peerDependencies?.["@opencode/plugin"] === ">=2.3.0", "packed permissions manifest is missing its optional @opencode/plugin peer")
   ensure(packedManifest.peerDependenciesMeta?.["@opencode/plugin"]?.optional === true, "packed permissions manifest does not mark @opencode/plugin as an optional peer")
 
   const consumer = join(temporary, "consumer")

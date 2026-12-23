@@ -65,7 +65,7 @@
     "xstate": "6.0.0-beta.6"
   },
   "peerDependencies": {
-    "@opencode/plugin": "2.6.7",
+    "@opencode/plugin": ">=2.3.0",
     "@opentui/core": ">=0.7.0",
     "@opentui/solid": ">=0.7.0",
     "solid-js": ">=1.9.12"
