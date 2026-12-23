@@ -34,20 +34,21 @@ parentPort.on('message', (frame) => {
 })
 `
 
-const scenarios = [
-  { name: "normal close and port exit", scenario: "normal", exitCode: 0, kinds: [] },
-  { name: "nonzero exit after close", scenario: "nonzero", exitCode: 23, kinds: ["worker"] },
-  { name: "exit without acknowledgement", scenario: "noack", exitCode: 23, kinds: ["worker"] },
-  { name: "unsolicited close acknowledgement", scenario: "spurious", exitCode: 23, kinds: ["worker"] },
-  { name: "duplicate acknowledgement after close", scenario: "duplicate", exitCode: 23, kinds: ["worker"] },
-  { name: "thrown error after close", scenario: "throw-after-close", exitCode: 1, kinds: ["worker"] },
-  { name: "thrown error after close with slow cleanup", scenario: "throw-after-close-slow", exitCode: 1, kinds: ["worker"] },
-  { name: "malformed reply after close", scenario: "malformed-after-close", exitCode: 0, kinds: ["worker"] },
-  { name: "invalid frame after close", scenario: "bad-frame-after-close", exitCode: 0, kinds: ["worker"] },
-  { name: "owner termination after close", scenario: "owner-termination", exitCode: 1, kinds: [] },
-] as const
+// After a bad message, the worker exits by itself (0) while Jevvy terminates it (1), and either can finish first.
+const scenarios: ReadonlyArray<{ name: string; scenario: string; exitCodes: readonly number[]; kinds: readonly string[] }> = [
+  { name: "normal close and port exit", scenario: "normal", exitCodes: [0], kinds: [] },
+  { name: "nonzero exit after close", scenario: "nonzero", exitCodes: [23], kinds: ["worker"] },
+  { name: "exit without acknowledgement", scenario: "noack", exitCodes: [23], kinds: ["worker"] },
+  { name: "unsolicited close acknowledgement", scenario: "spurious", exitCodes: [23], kinds: ["worker"] },
+  { name: "duplicate acknowledgement after close", scenario: "duplicate", exitCodes: [23], kinds: ["worker"] },
+  { name: "thrown error after close", scenario: "throw-after-close", exitCodes: [1], kinds: ["worker"] },
+  { name: "thrown error after close with slow cleanup", scenario: "throw-after-close-slow", exitCodes: [1], kinds: ["worker"] },
+  { name: "malformed reply after close", scenario: "malformed-after-close", exitCodes: [0, 1], kinds: ["worker"] },
+  { name: "invalid frame after close", scenario: "bad-frame-after-close", exitCodes: [0, 1], kinds: ["worker"] },
+  { name: "owner termination after close", scenario: "owner-termination", exitCodes: [1], kinds: [] },
+]
 
-it.live.each(scenarios)("$name", ({ scenario, exitCode, kinds }) => Effect.gen(function*() {
+it.live.each(scenarios)("$name", ({ scenario, exitCodes, kinds }) => Effect.gen(function*() {
   const reports: Array<string | undefined> = []
   const exits: Array<Promise<number>> = []
 
@@ -69,6 +70,7 @@ it.live.each(scenarios)("$name", ({ scenario, exitCode, kinds }) => Effect.gen(f
   const observed = yield* Effect.forEach(exits, (exit) => Effect.promise(() => exit), { concurrency: "unbounded" })
   const reported = reports.map((message) => message?.match(/\(([^)]+)\)/)?.[1])
 
-  expect(observed).toEqual([exitCode])
+  expect(observed).toHaveLength(1)
+  expect(exitCodes).toContain(observed[0])
   expect(reported).toEqual(kinds)
 }))
