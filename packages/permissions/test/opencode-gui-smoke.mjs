@@ -199,6 +199,9 @@ await until(() => toasts.length === toastsBeforeAsking + 1, "GUI press did not e
 ensure(toasts.at(-1).description === "There is nothing to review.", "GUI press gave the wrong reason")
 b.toggle = true
 b.output = { enabled: true }
+const togglesWhileNeutral = b.toggles
+if (color(b) === "text-weak") render(b).props.onPress()
+ensure(b.toggles === togglesWhileNeutral, "GUI press on a neutral indicator must not change the setting")
 await until(() => color(b) === "status-success", "GUI did not follow a recovered setup")
 
 b.failing = true
@@ -207,6 +210,13 @@ await until(() => toasts.length === toastsBeforeAsking + 2, "GUI hid a failed to
 ensure(color(b) === "text-weak", "GUI must not guess the status after a failed toggle")
 b.failing = false
 await until(() => color(b) === "status-success", "GUI did not recover from a failed toggle")
+
+b.pending = new Promise(() => {})
+b.output = { enabled: false }
+changed.Fire()
+await until(() => color(b) === "text-weak", "GUI kept an outdated state after an answer never arrived")
+b.pending = undefined
+await until(() => color(b) === "status-danger", "GUI did not recover from an answer that never arrived")
 
 let finishRead
 b.pending = new Promise((finish) => { finishRead = finish })
