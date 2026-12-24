@@ -44,11 +44,18 @@ const project = (input: HistoryObservation): HistoryEvent | undefined => {
   }
 }
 
+const HOOK_LIMIT_MS = 10_000
+
+const EXIT_RESERVE_MS = 1000
+
+export const immediateWaitMs = (elapsedMs: number): number =>
+  Math.round(Math.min(5000, Math.max(0, HOOK_LIMIT_MS - EXIT_RESERVE_MS - elapsedMs)))
+
 export const createImmediateHistory = (configPath: string): HistoryObserver => ({
   observe: Effect.fn("ReviewHistory.observeImmediately")(function*(input) {
     const event = project(input)
 
-    if (event !== undefined) yield* Effect.ignore(writeHistory(configPath, [event], 2000))
+    if (event !== undefined) yield* Effect.ignore(writeHistory(configPath, [event], immediateWaitMs(process.uptime() * 1000)))
   }),
 })
 

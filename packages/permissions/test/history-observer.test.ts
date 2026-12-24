@@ -10,7 +10,7 @@ import { HISTORY_BATCH_ROWS, HISTORY_QUEUE_ROWS, HistoryStorageError, projectHis
 import type { HistoryEvent, HistoryObservation } from "../src/history.ts"
 import { openHistoryWriter } from "../src/history/history-writer.ts"
 import type { HistoryWriter } from "../src/history/history-writer.ts"
-import { createHistoryObserver } from "../src/history/observer.ts"
+import { createHistoryObserver, immediateWaitMs } from "../src/history/observer.ts"
 import { makeHistoryFixture } from "./history-fixture.ts"
 
 const observation = (command: string): HistoryObservation => ({ command, result: "explicit-ask", provider: "custom", tsMs: 0, latencyMs: null })
@@ -129,6 +129,10 @@ describe.skipIf(process.platform === "win32")("history observer", () => {
     expect(closing.pollUnsafe()).toBeDefined()
     expect(reports.at(-1)).toContain("undrained")
   }))
+})
+
+it.each([[300, 5000], [8000, 1000], [9500, 0]])("a hook that ran for %s ms waits at most %s ms for the history, so Claude Code still gets its answer", (elapsedMs, waitMs) => {
+  expect(immediateWaitMs(elapsedMs)).toBe(waitMs)
 })
 
 const realWorker = (configPath: string) => new Worker(new URL("../src/history/history-worker.ts", import.meta.url), { workerData: { configPath }, execArgv: ["--no-warnings"] })

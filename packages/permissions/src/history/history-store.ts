@@ -140,11 +140,12 @@ const transaction = (database: HistoryDatabase, change: () => void) => {
 }
 
 const storeEvents = (database: HistoryDatabase, events: readonly HistoryEvent[], waitMs: number) => {
-  for (const setting of [
-    `busy_timeout=${waitMs}`, "trusted_schema=OFF", "synchronous=FULL", "secure_delete=ON", "temp_store=MEMORY", "max_page_count=8192",
-  ]) query(database, `PRAGMA ${setting}`)
+  const settingsWithoutLock = [`busy_timeout=${waitMs}`, "trusted_schema=OFF", "secure_delete=ON", "temp_store=MEMORY"]
+
+  for (const setting of settingsWithoutLock) query(database, `PRAGMA ${setting}`)
 
   const store = () => transaction(database, () => {
+    query(database, "PRAGMA max_page_count=8192")
     ensureSchema(database)
     insertEvents(database, events)
     pruneCapacity(database)
