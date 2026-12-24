@@ -11,7 +11,3 @@ export const makeHistoryFixture = Effect.gen(function*() {
 
   return { fs, paths, root }
 }).pipe(Effect.provide(NodeServices.layer))
-
-export const withHistoryFixture = <A, E, R>(
-  use: (fixture: Effect.Success<typeof makeHistoryFixture>) => Effect.Effect<A, E, R>,
-) => makeHistoryFixture.pipe(Effect.flatMap(use), Effect.scoped)

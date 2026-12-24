@@ -49,10 +49,10 @@ await build({
   entryPoints: {
     "claude-hook": "dist/claude/main.js",
     "claude-control": "dist/claude/control.js",
-    "claude-history-worker": "dist/claude/history-worker.js",
   },
   splitting: true,
   chunkNames: "claude-shared-[hash]",
+  external: ["bun:sqlite"],
   mainFields: ["module", "main"],
   banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
   minifySyntax: true,

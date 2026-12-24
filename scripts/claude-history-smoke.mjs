@@ -4,24 +4,14 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { createServer } from "node:http"
 import { join, resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { fileURLToPath } from "node:url"
 import { copyClaudePrograms } from "./claude-plugin-tree.mjs"
-import { captureHistoryFailure, prepareHistoryTrace } from "./history-smoke-evidence.mjs"
-import { checkHistoryCoverage, inspectHistory, loadHistoryCodec, readHistoryTrace, requirePositiveHookHistory, requirePositiveWriterControl } from "./history-smoke-contract.mjs"
+import { checkHistoryCoverage, inspectHistory, loadHistoryCodec } from "./history-smoke-contract.mjs"
 
 const packed = resolve(process.argv[2])
 
 const codec = await loadHistoryCodec(packed)
 
-const startup = spawnSync(process.execPath, [fileURLToPath(new URL("./history-startup-smoke.mjs", import.meta.url)), packed], { encoding: "utf8", timeout: 10000 })
-
-assert.equal(startup.status, 0, `${startup.stdout}\n${startup.stderr}`)
-
-console.log(startup.stdout.trim())
-
 const temporary = mkdtempSync(join(realpathSync("/tmp"), "jevvy-standalone-history-"))
-
-const trace = prepareHistoryTrace(temporary)
 
 const invocations = []
 
@@ -78,8 +68,8 @@ const sessionStart = () => {
   const before = calls
   const startMs = Number(process.hrtime.bigint()) / 1e6
 
-  const result = spawnSync(process.execPath, [...trace.args, hook], {
-    env: { ...trace.env, PATH: process.env.PATH, HOME: home, CLAUDE_CONFIG_DIR: join(home, ".claude"), JEVVY_CONFIG: configPath },
+  const result = spawnSync(process.execPath, [hook], {
+    env: { PATH: process.env.PATH, HOME: home, CLAUDE_CONFIG_DIR: join(home, ".claude"), JEVVY_CONFIG: configPath },
     encoding: "utf8", timeout: 5000,
     input: JSON.stringify({ session_id: "not-stored", transcript_path: "/not-stored", cwd: home, hook_event_name: "SessionStart", source: "startup" }),
   })
@@ -101,7 +91,7 @@ const invoke = (command, allowed = false) => {
     const startMs = Number(process.hrtime.bigint()) / 1e6
     const expected = allowed ? "allow" : "silent-abstention"
     const providerOutcome = answer
-    const child = spawn(process.execPath, [...trace.args, hook], { env: { ...trace.env, PATH: process.env.PATH, HOME: home, CLAUDE_CONFIG_DIR: join(home, ".claude"), JEVVY_CONFIG: configPath }, stdio: ["pipe", "pipe", "pipe"] })
+    const child = spawn(process.execPath, [hook], { env: { PATH: process.env.PATH, HOME: home, CLAUDE_CONFIG_DIR: join(home, ".claude"), JEVVY_CONFIG: configPath }, stdio: ["pipe", "pipe", "pipe"] })
     let stdout = ""
     let stderr = ""
     let stdoutBytes = 0
@@ -119,7 +109,7 @@ const invoke = (command, allowed = false) => {
       try {
         if (processError) throw processError
         assert.equal(code, 0)
-        assert.equal(stderr, "", "Bundled SQLite worker warnings must not reach hook stderr")
+        assert.equal(stderr, "", "SQLite warnings must not reach hook stderr")
         assert.equal(stdout, allowed ? '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}' : "")
         timings.push(Math.round(performance.now() - started))
         done()
@@ -148,7 +138,7 @@ const coverage = () => {
   const store = inspectHistory(join(root, "metrics"), codec)
   assert.ok(store.rows.every((row) => expected.some((entry) => entry.command === row.command)), "Unexpected standalone observation")
 
-  return checkHistoryCoverage({ expected, store, events: readHistoryTrace(trace.file), lifetime: "invocation", requireRole: true, validate: (row, observation) => {
+  checkHistoryCoverage({ expected, store, validate: (row, observation) => {
     const judged = ["allow", "ask"].includes(observation.providerOutcome)
     assert.equal(row.reason, judged ? "judged" : "unavailable")
     assert.equal(row.effect, observation.providerOutcome === "allow" ? "allow" : "ask")
@@ -225,21 +215,17 @@ try {
   await Promise.all([1, 2, 3].map((index) => invoke(`echo concurrent-${index}`)))
 
   for (const invocation of invocations.filter((entry) => entry.command?.startsWith("echo concurrent-"))) expected.push({ ...invocation, questions: questions.get(invocation.command) })
-  const historyCoverage = coverage()
+  coverage()
 
   root = join(temporary, "storage-faults")
   mkdirSync(root, { mode: 0o700 })
   configPath = join(root, "jevvy.jsonc")
   filename = join(root, "metrics", "history.sqlite")
   settings()
-  const positive = spawnSync(process.execPath, [...trace.args, fileURLToPath(new URL("./history-writer-smoke.mjs", import.meta.url)), "--writer", packed, root, join(temporary, "claude-history-worker.js")], { env: { ...process.env, ...trace.env }, encoding: "utf8", timeout: 20000 })
-  assert.equal(positive.status, 0, positive.stderr)
-  const control = JSON.parse(positive.stdout)
+  answer = "allow"
+  await invoke("echo baseline", true)
   const baseline = rows()
   assert.equal(baseline.length, 1)
-  assert.equal(baseline[0].id, control.expected.id)
-  const positiveStore = inspectHistory(join(root, "metrics"), codec)
-  requirePositiveWriterControl(control, positiveStore.rows[0], codec.eventBytes)
   const lock = new DatabaseSync(filename)
   lock.exec("BEGIN EXCLUSIVE")
 
@@ -253,30 +239,22 @@ try {
   finally { chmodSync(root, 0o700) }
 
   assert.deepEqual(rows(), baseline)
-  writeFileSync(join(root, "metrics", "unknown"), "preserve", { mode: 0o600 })
+  const other = new DatabaseSync(filename)
+  other.exec("PRAGMA user_version=2")
   await invokeStorageFault("echo unsupported-store")
-  assert.equal(readFileSync(join(root, "metrics", "unknown"), "utf8"), "preserve")
   assert.deepEqual(rows(), baseline)
+  other.exec("PRAGMA user_version=1")
+  other.close()
 
-  if (trace.file) {
-    const events = readHistoryTrace(trace.file)
-    const closed = events.find((entry) => entry.pid === positive.pid && entry.tag === "Closed")
-    assert.ok(closed, "Trace must observe a real scoped worker close")
-    const stages = ["platform-ready", "Append", "Stored", "Close", "Closed"].map((stage) => events.find((entry) => entry.pid === closed.pid && entry.worker === closed.worker && (entry.event === stage || entry.tag === stage)))
-    assert.ok(stages.every(Boolean), "Trace must include ready, Append, Stored, Close and Closed")
-    assert.deepEqual(stages.map((entry) => entry.timeMs), stages.map((entry) => entry.timeMs).sort((left, right) => left - right))
-
-    for (const invocation of invocations.filter((entry) => entry.event === "SessionStart" || ["echo metrics-off", "echo review-off"].includes(entry.command))) {
-      assert.ok(events.some((entry) => entry.pid === invocation.pid && entry.event === "preload" && entry.thread === 0), "Excluded hook must still prove the test preload ran")
-      assert.equal(events.some((entry) => entry.pid === invocation.pid && entry.event === "spawn"), false)
-    }
-  }
-
-  requirePositiveHookHistory({ coverages: [historyCoverage], requireAck: trace.file !== undefined })
-  console.log(`Standalone Claude history passed on Node ${process.versions.node}: expected=7 delivered=${historyCoverage.delivered.length} classifiedBusy=${historyCoverage.classifiedBusy.length} classifiedStartup=${historyCoverage.classifiedStartup.length} unknown=0; positive ACK+duplicate control; read-only SessionStart and disabled/OFF/busy/unsafe/unsupported-store silent; invocation milliseconds=${JSON.stringify(timings)}`)
+  // A crash or an older version can leave these behind. Neither may stop the history.
+  writeFileSync(join(root, "metrics", "AGENTS.md"), "older version")
+  writeFileSync(join(root, "metrics", "history.sqlite-journal"), "short", { mode: 0o600 })
+  answer = "allow"
+  await invoke("echo recovered", true)
+  assert.deepEqual(inspectHistory(join(root, "metrics"), codec).rows.map((row) => row.command), ["echo baseline", "echo recovered"])
+  console.log(`Standalone Claude history passed on Node ${process.versions.node}: ${expected.length} of ${expected.length} reviews stored; disabled, busy, unsafe and unsupported stores stay silent; invocation milliseconds=${JSON.stringify(timings)}`)
 } catch (error) {
   await Promise.allSettled(pending)
-  await captureHistoryFailure({ metricsPath: join(root, "metrics"), tracePath: trace.file, invocations }, error)
 
   throw error
 } finally {

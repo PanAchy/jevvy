@@ -316,7 +316,6 @@ try {
   ensure(review.effect === "allow", `installed permission engine returned ${String(review.effect)}`)
 
   const history = await import(pathToFileURL(join(permissionsRoot, "dist", "history", "observer.js")).href)
-  const historyTransport = await import(pathToFileURL(join(permissionsRoot, "dist", "history", "history-transport.js")).href)
 
   ensure(historyMetadata["AGENTS.md"].startsWith("# Jevvy Permissions review history v1"), "packed history instructions are missing")
 
@@ -328,7 +327,7 @@ try {
 
     mkdirSync(fixture, { mode: 0o700 })
     await effect.Effect.runPromise(effect.Effect.scoped(effect.Effect.gen(function*() {
-      const observer = yield* history.createHistoryObserver({ enabled: true, lifetime: "invocation", configPath: join(fixture, "jevvy.jsonc"), report: () => undefined }).pipe(effect.Effect.provide(historyTransport.historyWorkersLayer))
+      const observer = yield* history.createHistoryObserver({ enabled: true, configPath: join(fixture, "jevvy.jsonc"), report: () => undefined })
 
       ensure(observer !== undefined, "packed history observer did not start")
       yield* observer.observe({ command: "packed-fixture-command", result: "explicit-ask", provider: "custom", tsMs: 0, latencyMs: null })

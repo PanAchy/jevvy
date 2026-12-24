@@ -19,7 +19,6 @@ import { createEvaluate } from "./evaluate.ts"
 import type { EvaluationEvent } from "./evaluate.ts"
 import type { HistoryObserver } from "../history.ts"
 import { createHistoryObserver } from "../history/observer.ts"
-import { historyWorkersLayer } from "../history/history-transport.ts"
 import { captureShellInvocation, commandFor, withShellCall } from "./command-capture.ts"
 import { hasExplicitAsk, shellReviewMode } from "./ask-rule.ts"
 import { createReviewControl } from "../review-control.ts"
@@ -142,7 +141,6 @@ export default Plugin.define({
 
       const observer = yield* createHistoryObserver({
         enabled,
-        lifetime: "host",
         configPath,
         report: (message) => {
           if (history !== undefined && history.scope !== scope) return
@@ -153,7 +151,7 @@ export default Plugin.define({
 
           if (message !== undefined) console.warn(message)
         },
-      }).pipe(Effect.provide(historyWorkersLayer), Scope.provide(scope))
+      }).pipe(Scope.provide(scope))
 
       history = { scope, observer }
 
