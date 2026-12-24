@@ -34,7 +34,7 @@ export const createProviderHealthStore = Effect.fn("ProviderHealthStore.create")
   )
 
   const write = (health: ProviderHealth) => Effect.scoped(Effect.gen(function*() {
-    const temporary = yield* fs.makeTempFileScoped({ directory: paths.dirname(file), prefix: ".jevvy-write-" })
+    const temporary = yield* fs.makeTempFileScoped({ directory: paths.dirname(file), prefix: ".jevvy-health-" })
     yield* fs.writeFileString(temporary, yield* Schema.encodeEffect(StoredHealth)({ connection, health }))
     yield* fs.rename(temporary, file)
   }))

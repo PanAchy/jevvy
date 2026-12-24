@@ -63,6 +63,36 @@ describe("harness review controls", () => {
     expect((yield* fs.stat(path)).mode & 0o777).toBe(0o600)
   })))
 
+  it.effect("follows a linked configuration instead of replacing the link", () => withConfig((path) => Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const target = `${path}.dotfile`
+    yield* fs.rename(path, target)
+    yield* fs.symlink(target, path)
+    yield* (yield* createReviewControl(path)).change("claude", false)
+    expect(yield* fs.readLink(path)).toBe(target)
+    expect(parse(yield* fs.readFileString(target)).permissions.claude).toEqual({ enabled: false })
+  })))
+
+  it.effect("fails instead of claiming a change when a setting is written twice", () => withConfig((path) => Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const raw = '{"permissions":{"timeoutMs":9000},"permissions":{"timeoutMs":8000}}'
+    yield* fs.writeFileString(path, raw)
+    expect(yield* (yield* createReviewControl(path)).change("claude", false).pipe(Effect.flip)).toMatchObject({ operation: "parse" })
+    expect(yield* fs.readFileString(path)).toBe(raw)
+  })))
+
+  it.effect.each([-30_000, 3 * 3_600_000])("recovers a lock left behind %s ms from now, and removes unfinished writes", (offset) => withConfig((path) => Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const paths = yield* Path.Path
+    const directory = paths.dirname(path)
+    yield* fs.makeDirectory(`${path}.review-lock`)
+    const modified = DateTime.toDateUtc(DateTime.makeUnsafe((yield* TestClock.withLive(Clock.currentTimeMillis)) + offset))
+    yield* fs.utimes(`${path}.review-lock`, modified, modified)
+    yield* fs.makeDirectory(paths.join(directory, ".jevvy-write-crashed"))
+    yield* (yield* createReviewControl(path)).change("claude", false)
+    expect(yield* fs.readDirectory(directory)).toEqual(["jevvy.jsonc"])
+  })))
+
   it.effect("bypasses all review work while paused and restores it after resume", () => withConfig((path) => Effect.gen(function*() {
     const control = yield* createReviewControl(path)
     const call = vi.fn(() => "allow")

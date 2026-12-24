@@ -1,11 +1,13 @@
-import { describe, expect, it } from "@effect/vitest"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { afterEach, describe, expect, it } from "@effect/vitest"
 import * as ConfigProvider from "effect/ConfigProvider"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import * as Redacted from "effect/Redacted"
-import { loadJevvyConfig } from "../src/config.ts"
+import { findConfigProblem, globalJevvyConfigPath, loadJevvyConfig } from "../src/config.ts"
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import { vi } from "vitest"
@@ -746,3 +748,32 @@ describe("Jevvy configuration", () => {
     }), 0o644)
   })
 })
+
+describe("configuration path", () => {
+  afterEach(() => { vi.unstubAllEnvs() })
+
+  it.each([
+    ["jevvy.jsonc", join(homedir(), "jevvy.jsonc")],
+    ["~/dotfiles/jevvy.jsonc", join(homedir(), "dotfiles", "jevvy.jsonc")],
+    [join(homedir(), "elsewhere.jsonc"), join(homedir(), "elsewhere.jsonc")],
+  ])("reads JEVVY_CONFIG=%s from the home folder, never from the project", (value, expected) => {
+    vi.stubEnv("JEVVY_CONFIG", value)
+    expect(globalJevvyConfigPath()).toBe(expected)
+  })
+
+  it("ignores a relative XDG_CONFIG_HOME", () => {
+    vi.stubEnv("JEVVY_CONFIG", "")
+    vi.stubEnv("XDG_CONFIG_HOME", ".config")
+    expect(globalJevvyConfigPath()).toBe(join(homedir(), ".config", "jevvy", "jevvy.jsonc"))
+  })
+})
+
+it.effect.each([
+  [{ provider: "custom" }, "providers.custom is required"],
+  [{ provider: "custom", providers: { custom: { endpoint: "ftp://secret", model: "m" } } }, "providers.custom.endpoint must be an http or https URL"],
+  [{ provider: "microsoft", providers: { microsoft: { endpoint: "http://secret", model: "m" } } }, "providers.microsoft.endpoint must be an https URL without a user name or password"],
+] as const)("names the provider setting that is wrong, as setup does: %j", ([document, message]) => Effect.gen(function*() {
+  const raw = JSON.stringify(document)
+  expect(yield* withConfigFile(raw, load)).toEqual({ kind: "invalid", message })
+  expect((yield* findConfigProblem(raw))?.message).toBe(message)
+}))

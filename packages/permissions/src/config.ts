@@ -127,6 +127,28 @@ export interface ConfigProblem {
   readonly message: string
 }
 
+const providerProblem = (document: ConfigDocument): ConfigProblem | undefined => {
+  const { provider } = document
+
+  if (provider !== "cloudflare" && provider !== "custom" && provider !== "microsoft" && provider !== "laya") return undefined
+
+  const path = ["providers", provider]
+
+  if (document.providers?.[provider] === undefined) return provider === "laya" ? undefined : { path, message: `${path.join(".")} is required` }
+
+  if (provider === "cloudflare") return undefined
+
+  const endpoint = document.providers[provider]?.endpoint
+
+  if (endpoint === undefined) return undefined
+
+  const secure = endpoint.protocol === "https:" && endpoint.username === "" && endpoint.password === ""
+
+  if (provider === "microsoft" ? secure : endpoint.protocol === "http:" || endpoint.protocol === "https:") return undefined
+
+  return { path: [...path, "endpoint"], message: `${path.join(".")}.endpoint must be ${provider === "microsoft" ? "an https URL without a user name or password" : "an http or https URL"}` }
+}
+
 const decodeDocument = Effect.fn("JevvyConfig.decodeDocument")(function*(raw: string) {
   const errors: ParseError[] = []
   const decoded: unknown = parse(raw, errors, { allowTrailingComma: true, disallowComments: false })
@@ -138,7 +160,7 @@ const decodeDocument = Effect.fn("JevvyConfig.decodeDocument")(function*(raw: st
     return yield* Effect.fail<ConfigProblem>({ path: [], message: `jevvy.jsonc is not valid JSONC near line ${line}` })
   }
 
-  return yield* Schema.decodeUnknownEffect(JevvyConfigSchema, { onExcessProperty: "error" })(decoded).pipe(
+  const document = yield* Schema.decodeUnknownEffect(JevvyConfigSchema, { onExcessProperty: "error" })(decoded).pipe(
     Effect.mapError(({ issue }): ConfigProblem => {
       const [first] = formatIssue(issue).issues
       const path = (first?.path ?? []).map((segment) => String(typeof segment === "object" ? segment.key : segment))
@@ -146,6 +168,10 @@ const decodeDocument = Effect.fn("JevvyConfig.decodeDocument")(function*(raw: st
       return { path, message: path.length === 0 ? "jevvy.jsonc must contain an object" : `${path.join(".")} ${issueReason(first?.message)}` }
     }),
   )
+
+  const problem = providerProblem(document)
+
+  return problem === undefined ? document : yield* Effect.fail(problem)
 })
 
 export const findConfigProblem = (raw: string): Effect.Effect<ConfigProblem | undefined> =>
@@ -213,7 +239,7 @@ const invalidMessage = ({ reason, detail }: JevvyConfigError): string => {
 const environmentApiKey = (
   provider: BuiltInProvider,
   keys: EnvironmentApiKeys,
-): Redacted.Redacted<string> | undefined => Option.getOrUndefined(keys[provider])
+): Redacted.Redacted<string> | undefined => Option.getOrUndefined(Option.filter(keys[provider], (key) => Redacted.value(key).trim().length > 0))
 
 const providerSelection = (
   document: ConfigDocument,
@@ -235,14 +261,7 @@ const providerSelection = (
   if (document.provider === "custom" || document.provider === "microsoft") {
     const custom = document.providers?.[document.provider]
 
-    if (custom === undefined || (custom.endpoint.protocol !== "http:" && custom.endpoint.protocol !== "https:")) {
-      return new JevvyConfigError({ reason: "schema" })
-    }
-
-    if (document.provider === "microsoft" && (custom.endpoint.protocol !== "https:" ||
-      custom.endpoint.username !== "" || custom.endpoint.password !== "")) {
-      return new JevvyConfigError({ reason: "schema" })
-    }
+    if (custom === undefined) return new JevvyConfigError({ reason: "schema" })
 
     const apiKey = custom.apiKey === undefined
       ? document.provider === "microsoft" ? environmentApiKey("microsoft", environment) : undefined
@@ -258,10 +277,6 @@ const providerSelection = (
 
   if (document.provider === "laya") {
     const laya = document.providers?.laya
-
-    if (laya?.endpoint !== undefined && laya.endpoint.protocol !== "http:" && laya.endpoint.protocol !== "https:") {
-      return new JevvyConfigError({ reason: "schema" })
-    }
 
     const fileApiKey = laya?.apiKey
     const apiKey = fileApiKey === undefined ? environmentApiKey("laya", environment) : Redacted.make(fileApiKey)

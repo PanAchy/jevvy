@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Option from "effect/Option"
+import * as Path from "effect/Path"
 import * as Schedule from "effect/Schedule"
 import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
@@ -25,6 +26,22 @@ export const harnessCommand = (
     stderr: options.inherit ? "inherit" : "pipe",
   })
 }
+
+/** Whether the harness's command exists, whatever happens when it runs. */
+export const hasHarnessCommand = Effect.fn("Init.hasHarnessCommand")(function*(harness: InitHarness) {
+  const fs = yield* FileSystem.FileSystem
+  const paths = yield* Path.Path
+  const names = process.platform === "win32" ? [".exe", ".cmd", ".bat", ".ps1"].map((extension) => `${harness}${extension}`) : [harness]
+  const folders = (process.env.PATH ?? "").split(process.platform === "win32" ? ";" : ":").filter((folder) => folder.length > 0)
+
+  for (const folder of folders) {
+    for (const name of names) {
+      if (yield* fs.exists(paths.join(folder, name)).pipe(Effect.orElseSucceed(() => false))) return true
+    }
+  }
+
+  return false
+})
 
 const captureHarness = Effect.fn("Init.captureHarness")(function*(harness: InitHarness, args: readonly string[], cwd: string) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner

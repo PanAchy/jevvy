@@ -35,6 +35,12 @@ export const removalFromOptions = (options: RemoveOptions): ChooseRemoval<never>
     return new RemoveError({ message: `${labels(remaining)} still uses Jevvy's settings and history. Remove it there too, or leave out --delete-config and --delete-history. Nothing was removed.` })
   }
 
+  const failed = state.failed.filter((harness) => !harnesses.includes(harness))
+
+  if (failed.length > 0 && (options.deleteConfig || options.deleteHistory)) {
+    return new RemoveError({ message: `Could not check whether ${labels(failed)} still uses Jevvy's settings and history. Make sure its command works, or leave out --delete-config and --delete-history. Nothing was removed.` })
+  }
+
   return Effect.succeed({ ...options, harnesses: harnesses.filter((harness) => state.installed.includes(harness)) })
 }
 
@@ -45,7 +51,7 @@ export const promptRemoval: ChooseRemoval<Prompt.Environment> = Effect.fn("Remov
     min: 1,
   })
 
-  const shared = remainingHarnesses(state, harnesses).length > 0
+  const shared = remainingHarnesses(state, harnesses).length > 0 || state.failed.length > 0
 
   const removeShellAsk = harnesses.includes("opencode") && state.hasShellAsk && (yield* Controls.confirm({
     message: "OpenCode is set to ask about every shell command. Let it run them without asking instead?", initial: false,

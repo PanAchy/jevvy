@@ -8,7 +8,8 @@ import * as Schema from "effect/Schema"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { providerHealthPath } from "../config-path.ts"
 import { historyFileNames } from "../history/history-files.ts"
-import { harnessCommand } from "./harness-command.ts"
+import { linkTarget, removeUnfinishedWrites } from "../config-file.ts"
+import { harnessCommand, hasHarnessCommand } from "./harness-command.ts"
 import type { InitHarness } from "./index.ts"
 import { claudeInstall, CLAUDE_MARKETPLACE, CLAUDE_PLUGIN, opencodePlugins } from "./installed.ts"
 import { disableShellReview, hasShellAsk } from "./opencode-shell.ts"
@@ -21,6 +22,8 @@ export interface RemovalState {
   readonly installed: readonly InitHarness[]
   /** Harnesses whose CLI is missing or failed, so Jevvy may still be installed there. */
   readonly unchecked: readonly InitHarness[]
+  /** The unchecked harnesses whose command exists. Those may still use Jevvy's settings. */
+  readonly failed: readonly InitHarness[]
   readonly hasConfig: boolean
   readonly hasHistory: boolean
   /** OpenCode's global config has the rule that makes it ask about every shell command. */
@@ -71,10 +74,12 @@ export class RemovePlatform extends Context.Service<RemovePlatform, {
         const [plugins, claude, shellAsk] = yield* Effect.all([opencodePlugins(), claudeInstall(), hasShellAsk()], { concurrency: "unbounded" }).pipe(Effect.provide(services))
         const found = { opencode: Option.map(plugins, (specs) => specs.length > 0), claude: Option.map(claude, ({ marketplace, plugin }) => marketplace || plugin) }
         const harnesses = ["opencode", "claude"] as const
+        const unchecked = harnesses.filter((harness) => Option.isNone(found[harness]))
 
         return {
           installed: harnesses.filter((harness) => Option.contains(found[harness], true)),
-          unchecked: harnesses.filter((harness) => Option.isNone(found[harness])),
+          unchecked,
+          failed: yield* Effect.filter(unchecked, (harness) => hasHarnessCommand(harness)).pipe(Effect.provide(services)),
           hasConfig: yield* fs.exists(configPath),
           hasHistory: yield* fs.exists(paths.join(metrics(configPath), "history.sqlite")),
           hasShellAsk: shellAsk,
@@ -101,13 +106,22 @@ export class RemovePlatform extends Context.Service<RemovePlatform, {
       removeShellAsk: disableShellReview().pipe(Effect.provide(services)),
 
       deleteConfig: Effect.fn("RemovePlatform.deleteConfig")(function*(configPath: string) {
-        yield* fs.remove(configPath, { force: true })
+        const target = yield* linkTarget(configPath).pipe(Effect.provide(services))
+
+        for (const path of new Set([target, configPath])) {
+          yield* fs.remove(path, { force: true })
+          yield* removeUnfinishedWrites(paths.dirname(path)).pipe(Effect.provide(services))
+        }
+
         yield* fs.remove(providerHealthPath(configPath), { force: true })
         yield* removeEmptyDirectory(paths.dirname(configPath))
       }, Effect.mapError(() => new RemoveError({ message: "Jevvy was uninstalled, but its settings could not be deleted." }))),
 
       deleteHistory: Effect.fn("RemovePlatform.deleteHistory")(function*(configPath: string) {
         const directory = metrics(configPath)
+
+        // Without a history, a folder with this name is not Jevvy's.
+        if (!(yield* fs.exists(paths.join(directory, "history.sqlite")))) return
         yield* Effect.forEach(historyFileNames, (name) => fs.remove(paths.join(directory, name), { force: true }), { discard: true })
         yield* removeEmptyDirectory(directory)
       }, Effect.mapError(() => new RemoveError({ message: "Jevvy was uninstalled, but its review history could not be deleted." }))),
