@@ -1,5 +1,61 @@
 # @jevvy/permissions
 
+## 0.11.1
+
+### Patch Changes
+
+- [#138](https://github.com/PanAchy/jevvy/pull/138) [`dfb4c18`](https://github.com/PanAchy/jevvy/commit/dfb4c1826d9bc72b251b9cb0fc8221fc4ea609de) - ### Permission behavior
+  
+  Jevvy now leaves more commands to you when your own ask rules may cover them.
+  
+  In Claude Code, an ask rule such as `Bash(git push *)` now also covers `sudo git push`, `/usr/bin/git push` and extra spaces, in the command or in the rule. Rules from the folder you started in still apply after a `cd`. Requests to run outside the sandbox are always left to you. A project can no longer point Jevvy at another configuration or provider key through its Claude Code settings: Jevvy does not review commands there.
+  
+  In OpenCode, Jevvy no longer answers a request that another plugin raised for a command your rules allow, or one that OpenCode could not analyze while you have a specific shell ask rule.
+
+- [#141](https://github.com/PanAchy/jevvy/pull/141) [`fb40f6f`](https://github.com/PanAchy/jevvy/commit/fb40f6fa33f2ac2673533eb4bb3afff9148cedc3) - ### Configuration
+  
+  Jevvy now keeps a linked `jevvy.jsonc`, as used by dotfile managers, instead of replacing the link with a separate file. Setup keeps your comments inside provider settings, and setup and Jevvy now name the same wrong provider setting instead of setup saying it is ready.
+  
+  A relative `JEVVY_CONFIG` now starts from your home folder, not the current project.
+  
+  ### Fixes
+  
+  - `remove --delete-config` and `--delete-history` stop when a host that may still use Jevvy could not be checked, and never delete a `metrics` folder that is not Jevvy's.
+  - Removing the OpenCode ask rule keeps your comments and can no longer break a compact config.
+  - A lock or unfinished file left by a crash no longer blocks changes, loses one, or keeps an API key on disk.
+
+- [#136](https://github.com/PanAchy/jevvy/pull/136) [`886b7cf`](https://github.com/PanAchy/jevvy/commit/886b7cf4a561aba083e45c8a38de42d9126dc972) - ### Reliability
+  
+  Installing Jevvy Permissions no longer installs `@opencode/plugin` or the `tar`, `glob`, and `minimatch` packages it brought in. OpenCode supplies `@opencode/plugin` when it loads the plugin.
+
+- [#140](https://github.com/PanAchy/jevvy/pull/140) [`158dcc6`](https://github.com/PanAchy/jevvy/commit/158dcc672b2ad11b8c889a7dd21deedb0af22d60) - ### Fixes
+  
+  When you replace or disconnect a key in OpenCode, Jevvy notices at the next review instead of using the old key until a restart. A slow or failing key lookup no longer holds up your shell commands.
+  
+  The Jevvy indicator is now on, and can be turned off, when any of your OpenCode agents asks about shell commands, not only the build agent. Pressing a neutral indicator only explains why it is neutral and never turns Jevvy off. It also no longer keeps showing an old state when an answer is slow or lost.
+  
+  Changing the configuration while OpenCode runs no longer drops recent reviews from the history.
+
+- [#139](https://github.com/PanAchy/jevvy/pull/139) [`4d4087f`](https://github.com/PanAchy/jevvy/commit/4d4087f287ad02a1430f896719f822f04eba3cd3) - ### Reliability
+  
+  When your provider is down or not answering, commands no longer each wait for the timeout. After two failures in a row Jevvy stops asking for a minute, and your agent's normal permission flow continues. Commands Jevvy already reviewed keep their answer in OpenCode.
+  
+  A pause requested by the provider, such as after a rate limit, now lasts at most five minutes, so adding credit takes effect without a restart. Claude Code now respects these pauses too, and a command the provider finds too large no longer counts as an outage.
+  
+  Jevvy no longer stops reviewing silently if a Claude Code update adds a permission mode or drops a field that Jevvy does not use.
+
+- [#142](https://github.com/PanAchy/jevvy/pull/142) [`9a16fc1`](https://github.com/PanAchy/jevvy/commit/9a16fc16b3d2a4b2ab633a1743c9787821a0e6eb) - ### Reliability
+  
+  Review history now keeps every review when several agents work at once. With 24 Claude Code reviews at the same moment, only a third were stored before. In OpenCode, a review that could not be saved is kept and tried again instead of being dropped, and the warning stays until it is stored.
+  
+  Claude Code reviews with history on also finish faster, because no worker thread is started for each command.
+  
+  ### Fixes
+  
+  - History no longer stops for good after an update, or after a crash or full disk while it was being set up.
+  - Other files in the `metrics` folder, such as `.DS_Store`, no longer turn history off.
+  - After the system clock was wrong, the history no longer removes new reviews and keeps old ones.
+
 ## 0.11.0
 
 ### Breaking changes
