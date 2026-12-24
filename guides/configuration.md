@@ -20,7 +20,7 @@ Set the `JEVVY_CONFIG` environment variable to use another file.
 | `providers.<provider>.opencodeCredential` | Unset | OpenCode integration ID for API-key reuse. File and environment keys take priority. OpenCode only. |
 | `providers.<provider>.model` | Provider's default | Model to use. Required for `custom` and `microsoft`; not available for `openai`. Jevvy's default questions were calibrated with specific Jev models, so changing the model means that evidence no longer applies. |
 | `permissions.questions` | Jevvy's four questions | Replaces the default questions. See [Approval policy](#approval-policy). |
-| `permissions.timeoutMs` | `5000` | Review timeout in milliseconds. Host deadlines can end a request sooner. |
+| `permissions.timeoutMs` | `5000` | Review timeout in milliseconds. Claude Code allows at most 8 seconds. After two timeouts or outages in a row, Jevvy stops asking the provider for a minute, so commands do not each wait. |
 | `permissions.reviewAskPatterns` | `{ "opencode": [], "claude": [] }` | Host-scoped ask-rule nominations by exact string. See [Delegate ask rules](review-asks.md). |
 | `permissions.opencode.enabled` | `true` | Turn auto-review on or off for OpenCode. `/jevvy` updates this setting. |
 | `permissions.claude.enabled` | `true` | Turn auto-review on or off for Claude Code. `/jevvy` updates this setting. |

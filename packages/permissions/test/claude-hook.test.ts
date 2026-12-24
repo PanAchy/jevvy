@@ -387,8 +387,6 @@ Claude Code permissions are unchanged.`,
     { ...permissionEvent(), hook_event_name: "PreToolUse" },
     { ...permissionEvent(), tool_name: "Write" },
     { ...permissionEvent(), tool_input: { command: "   " } },
-    { ...permissionEvent(), permission_mode: "unknown" },
-    { ...sessionStartEvent(), source: "unknown" },
     { tool_name: "Bash", tool_input: { command: "pwd" } },
   ])("does not load configuration for unsupported or malformed input", (input) => Effect.gen(function*() {
     const load = vi.fn(() => Effect.succeed(ready(reviewer({ effect: "allow", judgments: [] }, []))))
@@ -397,8 +395,8 @@ Claude Code permissions are unchanged.`,
     expect(load).not.toHaveBeenCalled()
   }))
 
-  it.effect.each(["default", "plan", "acceptEdits", "auto", "dontAsk", "bypassPermissions"])(
-    "accepts the documented %s permission mode",
+  it.effect.each(["default", "plan", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "a-future-mode"])(
+    "accepts the %s permission mode",
     (permissionMode) => Effect.gen(function*() {
       const load = () => Effect.succeed(ready(reviewer({ effect: "allow", judgments: [] }, [])))
       const input = { ...permissionEvent(), permission_mode: permissionMode }
@@ -407,8 +405,8 @@ Claude Code permissions are unchanged.`,
     }),
   )
 
-  it.effect.each(["startup", "resume", "clear", "compact", "fork"])(
-    "accepts the documented %s session start source",
+  it.effect.each(["startup", "resume", "clear", "compact", "fork", "a-future-source"])(
+    "accepts the %s session start source",
     (source) => Effect.gen(function*() {
       const setup = unavailable()
 
@@ -419,6 +417,13 @@ Claude Code permissions are unchanged.`,
       expect(output).toEqual(setupUnavailableOutput(setup.message))
     }),
   )
+
+  it.effect("reviews a request that has only the fields Jevvy uses", () => Effect.gen(function*() {
+    const load = () => Effect.succeed(ready(reviewer({ effect: "allow", judgments: [] }, [])))
+    const { cwd, hook_event_name, tool_name, tool_input } = permissionEvent()
+
+    expect(yield* createClaudeHookHandler(load)(JSON.stringify({ cwd, hook_event_name, tool_name, tool_input }))).toEqual(permissionAllowOutput)
+  }))
 
   it.effect("ignores advisory permission suggestions", () => Effect.gen(function*() {
     const load = () => Effect.succeed(ready(reviewer({ effect: "allow", judgments: [] }, [])))

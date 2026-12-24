@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as Headers from "effect/http/Headers"
 import * as HttpClient from "effect/http/HttpClient"
+import type * as HttpClientError from "effect/http/HttpClientError"
 import type * as HttpClientRequest from "effect/http/HttpClientRequest"
 import type * as HttpClientResponse from "effect/http/HttpClientResponse"
 import { JevProviderError } from "./provider-error.ts"
@@ -12,8 +13,8 @@ import type { JevProvider, JevProviderErrorKind } from "./provider-error.ts"
 
 const ProviderErrorDetails = Schema.Struct({
   message: Schema.optional(Schema.String),
-  type: Schema.optional(Schema.String),
-  code: Schema.optional(Schema.Union([Schema.String, Schema.Finite])),
+  type: Schema.optional(Schema.NullOr(Schema.String)),
+  code: Schema.optional(Schema.Union([Schema.String, Schema.Finite, Schema.Null])),
 })
 
 const ProviderErrorBody = Schema.Union([
@@ -24,20 +25,20 @@ const ProviderErrorBody = Schema.Union([
 const decodeProviderErrorBody = Schema.decodeUnknownOption(Schema.fromJsonString(ProviderErrorBody))
 
 interface ErrorDetails {
-  readonly code?: string
+  readonly codes: readonly string[]
   readonly message?: string
 }
 
 const errorDetails = (text: string): ErrorDetails => {
   const decoded = Option.getOrUndefined(decodeProviderErrorBody(text))
 
-  if (decoded === undefined) return {}
+  if (decoded === undefined) return { codes: [] }
 
   const details = "error" in decoded ? decoded.error : decoded
 
   return {
-    code: details.code === undefined ? details.type : String(details.code),
-    message: details.message,
+    codes: [details.code, details.type].flatMap((code) => code === undefined || code === null ? [] : [String(code)]),
+    message: details.message?.slice(0, 2_000),
   }
 }
 
@@ -58,14 +59,14 @@ const quotaCodes = new Set([
   "UserLimitError",
 ])
 
-const classifyError = (status: number, code: string | undefined): JevProviderErrorKind => {
-  if (code !== undefined && creditCodes.has(code)) return "credits-exhausted"
+const classifyError = (status: number, codes: readonly string[]): JevProviderErrorKind => {
+  if (codes.some((code) => creditCodes.has(code))) return "credits-exhausted"
 
-  if (code !== undefined && quotaCodes.has(code)) return "quota-exhausted"
+  if (codes.some((code) => quotaCodes.has(code))) return "quota-exhausted"
 
-  if (code === "AuthError") return "authentication"
+  if (codes.includes("AuthError")) return "authentication"
 
-  if (code === "RateLimitError" || code === "rate_limit_error") return "rate-limited"
+  if (codes.includes("RateLimitError") || codes.includes("rate_limit_error")) return "rate-limited"
 
   if (status === 401 || status === 403) return "authentication"
 
@@ -73,7 +74,8 @@ const classifyError = (status: number, code: string | undefined): JevProviderErr
 
   if (status === 429) return "rate-limited"
 
-  if (status === 400 || status === 404 || status === 422) return "invalid-request"
+  // Other client errors are about this one command, such as its size, so they are not an outage.
+  if (status >= 400 && status < 500 && status !== 408 && status !== 425) return "invalid-request"
 
   return "unavailable"
 }
@@ -111,31 +113,30 @@ export const executeProviderRequest = Effect.fn("ProviderHttp.execute")(function
   provider: JevProvider,
   request: HttpClientRequest.HttpClientRequest,
 ) {
-  const response = yield* HttpClient.execute(request).pipe(
-    Effect.provide(FetchHttpClient.layer),
-    Effect.mapError((cause) => new JevProviderError({
-      provider,
-      kind: "unavailable",
-      message: `${provider} is unavailable`,
-      cause,
-    })),
-  )
+  const unavailable = (cause: HttpClientError.HttpClientError) => new JevProviderError({
+    provider,
+    kind: "unavailable",
+    message: `${provider} is unavailable`,
+    cause,
+  })
 
-  if (response.status >= 200 && response.status < 300) return response
+  const response = yield* HttpClient.execute(request).pipe(Effect.provide(FetchHttpClient.layer), Effect.mapError(unavailable))
 
-  const text = yield* response.text.pipe(
-    Effect.orElseSucceed(() => ""),
-    Effect.map((body) => body.slice(0, 2_000)),
-  )
+  if (response.status >= 200 && response.status < 300) {
+    // Read here, so a connection that breaks off is not mistaken for an unrecognized answer.
+    yield* response.text.pipe(Effect.mapError(unavailable))
 
-  const details = errorDetails(text)
+    return response
+  }
+
+  const details = errorDetails(yield* response.text.pipe(Effect.orElseSucceed(() => "")))
 
   return yield* new JevProviderError({
     provider,
-    kind: classifyError(response.status, details.code),
+    kind: classifyError(response.status, details.codes),
     message: details.message ?? `${provider} returned HTTP ${response.status}`,
     status: response.status,
-    code: details.code,
+    code: details.codes[0],
     retryAfterMs: yield* retryAfter(response),
   })
 })
