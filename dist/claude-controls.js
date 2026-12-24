@@ -2692,8 +2692,25 @@ ${prefix}}`), stack;
 }), fiberJoin = (self) => {
   let impl = self;
   return impl._exit ? impl._exit : callback((resume) => impl._exit ? resume(impl._exit) : sync(self.addObserver(resume)));
-};
-var fiberInterrupt = (self) => withFiber((fiber3) => fiberInterruptAs(self, fiber3.id)), fiberInterruptAs = /* @__PURE__ */ dual((args2) => hasProperty(args2[0], FiberTypeId), (self, fiberId3, annotations) => withFiber((parent) => {
+}, fiberJoinAll = (self) => callback((resume) => {
+  let fibers = Array.from(self);
+  if (fibers.length === 0) return resume(succeed3(empty3()));
+  let out = new Array(fibers.length), observers = empty3(), removeObservers = () => {
+    for (let i = 0; i < observers.length; i++)
+      fibers[i].removeObserver(observers[i]);
+  }, done4 = 0, failed = !1;
+  for (let i = 0; i < fibers.length && !failed; i++) {
+    let observer = (exit3) => {
+      if (done4++, exit3._tag === "Failure")
+        return failed = !0, removeObservers(), resume(exit3);
+      out[i] = exit3.value, done4 === fibers.length && resume(succeed3(out));
+    };
+    observers.push(observer), fibers[i].addObserver(observer);
+  }
+  return sync(() => {
+    failed = !0, removeObservers();
+  });
+}), fiberInterrupt = (self) => withFiber((fiber3) => fiberInterruptAs(self, fiber3.id)), fiberInterruptAs = /* @__PURE__ */ dual((args2) => hasProperty(args2[0], FiberTypeId), (self, fiberId3, annotations) => withFiber((parent) => {
   let ann = fiberStackAnnotations(parent);
   return ann = ann && annotations ? merge(ann, annotations) : ann ?? annotations, self.interruptUnsafe(fiberId3, ann), asVoid(fiberAwait(self));
 })), fiberInterruptAll = (fibers) => withFiber((parent) => {
@@ -3272,13 +3289,13 @@ var scopedWith = (f) => suspend(() => {
   let result3 = filter8(exit3.cause);
   return isFailure2(result3) ? void_ : f(result3.success, exit3.cause);
 })), onInterrupt = /* @__PURE__ */ dual(2, (self, finalizer) => onErrorFilter(causeFilterInterruptors, finalizer)(self)), acquireUseRelease = (acquire, use, release2) => uninterruptibleMask((restore) => flatMap3(acquire, (a) => onExitPrimitive(suspend(() => restore(use(a))), (exit3) => release2(a, exit3), !0))), acquireDisposable = (acquire) => acquireRelease(acquire, (resource) => hasProperty(resource, Symbol.asyncDispose) ? promise(() => resource[Symbol.asyncDispose]()) : sync(() => resource[Symbol.dispose]())), cachedInvalidateWithTTL = /* @__PURE__ */ dual(2, (self, ttl) => sync(() => makeCachedUnsafe(self, typeof ttl == "function" ? (exit3) => toMillis(fromInputUnsafe(ttl(exit3))) : constant(toMillis(fromInputUnsafe(ttl)))))), infiniteTTL = /* @__PURE__ */ constant(1 / 0), makeCachedUnsafe = (self, ttlMillis) => {
-  let expiresAt = 0, exit3, current, join2 = (fiber3, run4) => (run4.awaiters++, onExitUnsafe(fiber3, () => {
+  let expiresAt = 0, exit3, current, join3 = (fiber3, run4) => (run4.awaiters++, onExitUnsafe(fiber3, () => {
     if (!(--run4.awaiters > 0 || run4.done))
       return current === run4 && (current = void 0), fiberInterrupt(run4.fiber);
   }), fiberJoin(run4.fiber));
   return [withFiber((fiber3) => {
     if (current !== void 0)
-      return fiber3 === current.fiber ? fiberJoin(current.fiber) : join2(fiber3, current);
+      return fiber3 === current.fiber ? fiberJoin(current.fiber) : join3(fiber3, current);
     if (exit3 !== void 0 && (expiresAt === 1 / 0 || fiber3.getRef(ClockRef).currentTimeMillisUnsafe() < expiresAt))
       return exit3;
     exit3 = void 0;
@@ -3288,7 +3305,7 @@ var scopedWith = (f) => suspend(() => {
       done: !1
     };
     current = run4;
-    let joined = join2(fiber3, run4);
+    let joined = join3(fiber3, run4);
     return run4.fiber.evaluate(onExitPrimitive(self, (exit_) => {
       if (run4.done = !0, current !== run4 || (current = void 0, exitHasInterrupts(exit_))) return;
       let duration2 = ttlMillis(exit_);
@@ -5904,9 +5921,22 @@ var txRetry = /* @__PURE__ */ flatMap5(Transaction, (state) => {
 }), satisfiesSuccessType2 = () => (effect2) => effect2, satisfiesErrorType2 = () => (effect2) => effect2, satisfiesServicesType2 = () => (effect2) => effect2, mapEager2 = mapEager, mapErrorEager2 = mapErrorEager, mapBothEager2 = mapBothEager, flatMapEager2 = flatMapEager, catchEager2 = catchEager, fnUntracedEager2 = fnUntracedEager;
 
 // ../../node_modules/effect/dist/Fiber.js
+var Fiber_exports = {};
+__export(Fiber_exports, {
+  await: () => await_,
+  awaitAll: () => awaitAll,
+  getCurrent: () => getCurrent,
+  interrupt: () => interrupt3,
+  interruptAll: () => interruptAll,
+  interruptAllAs: () => interruptAllAs,
+  interruptAs: () => interruptAs,
+  isFiber: () => isFiber,
+  join: () => join,
+  joinAll: () => joinAll,
+  runIn: () => runIn
+});
 var await_ = fiberAwait;
-var interruptAs = fiberInterruptAs, interruptAll = fiberInterruptAll, interruptAllAs = fiberInterruptAllAs;
-var runIn = fiberRunIn;
+var awaitAll = fiberAwaitAll, join = fiberJoin, joinAll = fiberJoinAll, interrupt3 = fiberInterrupt, interruptAs = fiberInterruptAs, interruptAll = fiberInterruptAll, interruptAllAs = fiberInterruptAllAs, isFiber = (u) => hasProperty(u, FiberTypeId), getCurrent = getCurrentFiber, runIn = fiberRunIn;
 
 // ../../node_modules/effect/dist/crypto/WebCrypto.js
 var WebCrypto = /* @__PURE__ */ Reference("effect/crypto/WebCrypto", {
@@ -18714,7 +18744,7 @@ __export(FiberMap_exports, {
   has: () => has6,
   hasUnsafe: () => hasUnsafe,
   isFiberMap: () => isFiberMap,
-  join: () => join,
+  join: () => join2,
   make: () => make27,
   makeRuntime: () => makeRuntime,
   makeRuntimePromise: () => makeRuntimePromise,
@@ -18804,7 +18834,7 @@ var TypeId37 = "~effect/FiberMap", isFiberMap = (u) => hasProperty(u, TypeId37),
   };
 }), runtimePromise = (self) => () => map8(runtime(self)(), (runFork3) => (key5, effect2, options) => new Promise((resolve3, reject) => runFork3(key5, effect2, options).addObserver((exit3) => {
   isSuccess4(exit3) ? resolve3(exit3.value) : reject(squash(exit3.cause));
-}))), size7 = (self) => sync3(() => self.state._tag === "Closed" ? 0 : size(self.state.backing)), join = (self) => _await(self.deferred), awaitEmpty = (self) => whileLoop2({
+}))), size7 = (self) => sync3(() => self.state._tag === "Closed" ? 0 : size(self.state.backing)), join2 = (self) => _await(self.deferred), awaitEmpty = (self) => whileLoop2({
   while: () => self.state._tag === "Open" && size(self.state.backing) > 0,
   body: () => await_(headUnsafe(self)[1]),
   step: constVoid
@@ -18909,11 +18939,8 @@ var createReviewIndicator = Effect_exports.fn("ReviewIndicator.create")(function
 // src/review-state.ts
 var ReviewSnapshot = Schema_exports.Struct({ enabled: Schema_exports.Boolean }), ReviewStatus = Schema_exports.Struct({
   enabled: Schema_exports.optionalKey(Schema_exports.Boolean),
-  /** Why Jevvy cannot review. */
   problem: Schema_exports.optionalKey(Schema_exports.String),
-  /** Why nothing reaches Jevvy. This can be what the user wants, so it is shown only when they ask. */
   idle: Schema_exports.optionalKey(Schema_exports.String),
-  /** Something to fix that does not stop reviews. */
   warning: Schema_exports.optionalKey(Schema_exports.String)
 }), inactiveReason = (status) => status.problem ?? status.idle;
 
@@ -18921,13 +18948,14 @@ var ReviewSnapshot = Schema_exports.Struct({ enabled: Schema_exports.Boolean }),
 var ReviewPresentationError = class extends Schema_exports.TaggedError()("ReviewPresentationError", {
   message: Schema_exports.String
 }) {
-}, ReviewPresentation = class _ReviewPresentation extends Context_exports.Service()("@jevvy/permissions/review-presentation/ReviewPresentation") {
+}, ANSWER_TIMEOUT = "10 seconds", ReviewPresentation = class _ReviewPresentation extends Context_exports.Service()("@jevvy/permissions/review-presentation/ReviewPresentation") {
   static layer = (host) => Layer_exports.effect(_ReviewPresentation, Effect_exports.gen(function* () {
-    let mutex = yield* Semaphore_exports.make(1), refreshing = yield* Semaphore_exports.make(1), indicator = yield* createReviewIndicator(host.render), disposed = !1, reportedProblem, report = (problem) => {
+    let mutex = yield* Semaphore_exports.make(1), refreshing = yield* Semaphore_exports.make(1), indicator = yield* createReviewIndicator(host.render), disposed = !1, reportedProblem, shown, report = (problem) => {
       disposed || problem === reportedProblem || (reportedProblem = problem, problem !== void 0 && host.report(problem));
-    }, operate = Effect_exports.fn("ReviewPresentation.operate")(function* (operation) {
+    }, persistedToggle = Effect_exports.forkDetach(host.toggle).pipe(Effect_exports.flatMap(Fiber_exports.join)), operate = Effect_exports.fn("ReviewPresentation.operate")(function* (operation) {
       if (disposed) return;
-      let state = yield* (operation === "toggle" ? Effect_exports.uninterruptible(host.toggle) : host.read).pipe(
+      let state = yield* (operation === "toggle" ? persistedToggle : host.read).pipe(
+        Effect_exports.timeoutOrElse({ duration: ANSWER_TIMEOUT, orElse: () => new ReviewPresentationError({ message: "Jevvy did not answer in time." }) }),
         Effect_exports.match({
           onSuccess: (status) => status,
           onFailure: (error) => ({ problem: error.message })
@@ -18935,7 +18963,7 @@ var ReviewPresentationError = class extends Schema_exports.TaggedError()("Review
       );
       if (disposed) return;
       let inactive = inactiveReason(state);
-      if (yield* indicator.update(inactive === void 0 ? state.enabled : void 0), operation === "toggle") {
+      if (shown = inactive === void 0 ? state.enabled : void 0, yield* indicator.update(shown), operation !== "read") {
         let answer = inactive ?? state.warning;
         answer !== void 0 && (reportedProblem = void 0, report(answer));
       } else report(state.problem ?? state.warning);
@@ -18945,7 +18973,10 @@ var ReviewPresentationError = class extends Schema_exports.TaggedError()("Review
     }, refreshing.withPermitsIfAvailable(1), Effect_exports.asVoid);
     return yield* refresh().pipe(Effect_exports.repeat(Schedule_exports.spaced("2 seconds")), Effect_exports.forkScoped), yield* Effect_exports.addFinalizer(() => Effect_exports.sync(() => {
       disposed = !0;
-    })), _ReviewPresentation.of({ refresh: refresh(), toggle: operate("toggle") });
+    })), _ReviewPresentation.of({
+      refresh: refresh(),
+      toggle: Effect_exports.suspend(() => operate(shown === void 0 ? "explain" : "toggle"))
+    });
   }));
 };
 
