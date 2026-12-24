@@ -18,9 +18,17 @@ packages/core/                 private provider-neutral judgment module
   src/typesafe                 TypeSafe provider configuration
   src/vercel                   Vercel AI Gateway provider configuration
   src/zen                      OpenCode Zen provider configuration and compatibility parser
+  src/openai                   OpenAI provider configuration
+  src/microsoft                Microsoft provider configuration
+  src/cloudflare               Cloudflare provider configuration
+  src/laya                     Laya provider configuration
   src/custom                   user-configured System One endpoint
 packages/permissions/          public `@jevvy/permissions` product
   src/config                   global provider credentials and permission policy
+  src/config-file              every write to jevvy.jsonc, under the lock in src/config-lease
+  src/provider-health          pauses after provider outages and rate limits
+  src/review-control           per-harness toggle
+  src/history                  optional review history shared by both harnesses
   src/init                     setup and removal planning, secure config writes, and harness installation
   src/questions                shipped inquiries and thresholds
   src/engine                   ask/allow policy, timeout, and process cache
@@ -33,7 +41,7 @@ packages/permissions/          public `@jevvy/permissions` product
 eval/                          explicit maintainer-only live calibration
 ```
 
-Providers and harnesses are independent dimensions inside the product. OpenRouter, TypeSafe, Vercel, and OpenCode Zen belong to the private core module. OpenCode and Claude Code belong to the permissions adapter. Future harness adapters belong in `@jevvy/permissions`.
+Providers and harnesses are independent dimensions inside the product. Every provider belongs to the private core module. OpenCode and Claude Code belong to the permissions adapter. Future harness adapters belong in `@jevvy/permissions`.
 
 ## Permission contract
 
@@ -48,13 +56,28 @@ Providers and harnesses are independent dimensions inside the product. OpenRoute
 - Read each harness's toggle when starting a review. OFF skips new reviews and cache lookups; started reviews finish normally. The toggle never changes host prompting or automatic acceptance.
 - Surface actionable setup failures through host diagnostics without turning them into permission decisions.
 - Limit local host-rule matching to distinguishing review asks from host asks. Never add local command verdicts, task authorization, credential detection, redaction, durable rules, or persistent decision records.
-- The sole persistence exception is default-off global `metrics.enabled`: bounded, best-effort OpenCode and Claude Code per-review history in the separate private global `metrics/` directory. Verbatim commands and raw answers may contain secrets. Keep random event identities, actual judging models, review durations and allowlisted failure fields. Never copy provider credentials, question instructions, thresholds or separate host/user/task identity fields. Capacity eviction and drops make coverage incomplete. There is no age-based expiry. Both hosts store rows through one synchronous SQLite function. Claude hooks call it directly, because Claude Code waits for the hook to exit. OpenCode calls it in a worker thread and keeps failed batches in bounded memory to send again. There is never a daemon or durable judgment cache. Never open the database file outside SQLite, because closing it drops the locks of the process.
+- Persist nothing about reviews, with two exceptions. The first is default-off global `metrics.enabled`: bounded, best-effort OpenCode and Claude Code per-review history in the separate private global `metrics/` directory. Verbatim commands and raw answers may contain secrets. Keep random event identities, actual judging models, review durations and allowlisted failure fields. Never copy provider credentials, question instructions, thresholds or separate host/user/task identity fields. Capacity eviction and drops make coverage incomplete. There is no age-based expiry. See History below.
+- The second is `jevvy-provider-health.json` beside the configuration, because each Claude Code review is a new process. It holds only the failure kind, timing, and a hash of the provider settings, never commands, decisions, provider messages, or keys. A missing or broken file only costs one more provider request.
+- After two provider failures in a row, or a rate limit, pause reviews and abstain at once. No pause lasts longer than five minutes, so recovery is noticed without a restart.
 - Default-off global `permissions.transcriptNotes.enabled` shows one line per review through host messages: outcome, crossed question names, scores, limits and failure kind only. Never include the command or provider messages, change a decision, or let note failures surface. Keep OpenCode notes out of model requests.
 - Read Jevvy questions, thresholds, and credential-source settings only from the global Jevvy path. Repositories must not control Jevvy's provider credentials, questions, or thresholds.
 - Prefer the globally configured provider key, then its environment variable. OpenCode alone may fall back to an API key explicitly selected by global `providers.<name>.opencodeCredential`, through its integration API. Skip OAuth connections without resolving them; never read `auth.json` directly. Other host configuration reads remain limited to distinguishing review asks from host asks.
 - Cache valid allow and ask judgments for the owning process lifetime. Do not cache unavailable results.
 
 Question wording, thresholds, and model identity are one calibrated policy. A provider-specific model ID may reuse calibration only when its route is verified to serve the same model. Custom questions are supported, but only shipped defaults can carry Jevvy calibration evidence.
+
+## User files
+
+- Change `jevvy.jsonc` only through `src/config-file`. It keeps comments and links, holds the lock, and removes what a crashed write left behind.
+- Edit OpenCode's configuration only after the user agrees, change only Jevvy's own rule, and undo the edit when it did not have the intended effect.
+- `remove` deletes data only when the user chose to and no harness that may still use it is left unchecked. Never delete a file that Jevvy did not create.
+
+## History
+
+- Both harnesses store rows through the one synchronous function in `src/history/history-store.ts`, which takes the SQLite write lock first and waits its turn. Claude Code waits for a hook to exit, so its hook calls the function directly. OpenCode calls it in a worker thread and keeps failed batches in bounded memory to send again.
+- Never open the database file outside SQLite. Closing it drops the locks that the process holds.
+- History trouble never changes or fails a review. After a crash, a full disk, or an update, the next write must recover by itself.
+- The history smokes require exactly one row for every expected review. Do not make them tolerate losses.
 
 ## Repo policy
 
@@ -66,7 +89,7 @@ The repository pins the exact Effect version bundled by `@opencode/plugin`. Core
 
 ## Effect conventions
 
-- Prefer Effect filesystem, path, clock, scheduling, and process modules over direct Node APIs. Isolate necessary native interop in host adapters.
+- Prefer Effect filesystem, path, clock, scheduling, and process modules over direct Node APIs. Isolate necessary native interop in host adapters, the configuration lock, and the history store.
 - Name public and domain-significant workflows with stable `Effect.fn("Domain.operation")` identifiers.
 - Model domain failures with `Schema.TaggedError` and yield them directly inside `Effect.gen`. Preserve interruption as control flow rather than converting it to provider unavailability.
 - Decode unknown input once at the boundary that owns it. Prefer Schema codecs for JSON wire formats over manual parsing in implementation code.
@@ -81,6 +104,8 @@ The repository pins the exact Effect version bundled by `@opencode/plugin`. Core
 - Keep notes terse: one short bullet per user-visible change. Retain essential setup, privacy and compatibility caveats; leave implementation details in docs.
 
 Write public changelog entries and GitHub release notes for users rather than around Changesets bump types. Use only relevant headings such as `New harnesses`, `New providers`, `Permission behavior`, `Configuration`, `Reliability`, `Fixes`, and `Breaking changes`; omit empty sections. Keep `major`, `minor`, and `patch` in changeset metadata rather than public section headings. Preserve generated PR, commit, and contributor attribution links when reshaping a release entry.
+
+Reshape the version PR last. Every merge to `main` regenerates it and discards the edits. Merging it publishes the release.
 
 ## Harness dev loops
 
