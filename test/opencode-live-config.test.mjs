@@ -168,8 +168,9 @@ describe("OpenCode configuration changes while running", () => {
 
     integration.active = () => Effect.never
     const waiting = yield* Effect.forEach(["three", "four"], review, { concurrency: "unbounded" }).pipe(Effect.forkChild)
-    yield* TestClock.adjust("2 seconds")
-    expect(yield* Fiber.join(waiting)).toEqual(["allow", "allow"])
+    // Reading the file takes real time, so the lookup may not have started when the clock first moves.
+    const passTime = TestClock.adjust("1 second").pipe(Effect.andThen(TestClock.withLive(Effect.sleep("5 millis"))), Effect.forever)
+    expect(yield* Effect.raceFirst(Fiber.join(waiting), passTime)).toEqual(["allow", "allow"])
     expect(new Set(keys)).toEqual(new Set(["Bearer first-key"]))
   })))
 })
