@@ -138,6 +138,16 @@ describe.skipIf(process.platform === "win32")("private history store", () => {
     expect(yield* commands).toEqual(["one"])
   }).pipe(Effect.scoped))
 
+  it.effect("waits for a locked database once, not once per step", () => Effect.gen(function*() {
+    const { open, write } = yield* fixture
+    yield* write([event("one")])
+    const other = yield* open
+    other.exec("BEGIN EXCLUSIVE")
+    const started = performance.now()
+    yield* write([event("two")], 400).pipe(Effect.flip)
+    expect(performance.now() - started).toBeLessThan(750)
+  }).pipe(Effect.scoped))
+
   it.effect("writes nothing through a linked metrics folder", () => Effect.gen(function*() {
     const { fs, paths, root, metrics, write } = yield* fixture
     const target = paths.join(root, "elsewhere")
