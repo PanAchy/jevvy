@@ -2,7 +2,7 @@
 
 Jevvy Permissions reads one global file at `~/.config/jevvy/jevvy.jsonc`. Project repositories cannot override it. JSONC comments and trailing commas are supported. Changes apply to the next review, without restarting OpenCode or Claude Code.
 
-Set the `JEVVY_CONFIG` environment variable to use another file.
+Set the `JEVVY_CONFIG` environment variable to use another file. A relative path starts from your home folder.
 
 ```jsonc
 {

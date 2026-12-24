@@ -9,6 +9,33 @@ export class ConfigLeaseError extends Schema.TaggedError<ConfigLeaseError, { rea
   operation: Schema.Literals(["busy", "write"]),
 }) {}
 
+const STALE_MS = 10_000
+
+/** A lock dated in the future was left behind before the clock moved back. A lock in use is refreshed every 2 seconds. */
+const isStale = (lock: string): boolean => {
+  const modifiedMs = fs.statSync(lock, { throwIfNoEntry: false })?.mtimeMs
+
+  return modifiedMs !== undefined && Math.abs(Date.now() - modifiedMs) > STALE_MS
+}
+
+/**
+ * Removes a lock that a crashed process left behind. Only one process may do so at a time and it checks again first,
+ * so it cannot remove the lock that another process just took.
+ */
+const removeStaleLock = (lock: string) => {
+  if (!isStale(lock)) return
+  const takeover = `${lock}-takeover`
+
+  if (isStale(takeover)) fs.rmdirSync(takeover)
+  fs.mkdirSync(takeover, { mode: 0o700 })
+
+  try {
+    if (isStale(lock)) fs.rmdirSync(lock)
+  } finally {
+    fs.rmdirSync(takeover)
+  }
+}
+
 const sameOwner = (owner: BigIntStats, current: BigIntStats) =>
   owner.dev === current.dev && owner.ino === current.ino && owner.birthtimeNs === current.birthtimeNs
 
@@ -28,7 +55,15 @@ export const acquireConfigLease = Effect.fn("ConfigLease.acquire")(function*(pat
 
   const leaseFileSystem = {
     ...fs,
-    mkdir: (target: PathLike, callback: fs.NoParamCallback) => fs.mkdir(target, { mode: 0o700 }, callback),
+    mkdir: (target: PathLike, callback: fs.NoParamCallback) => {
+      try {
+        removeStaleLock(lockPath)
+      } catch {
+        // Another process is removing it. The attempt below then fails and is retried.
+      }
+
+      fs.mkdir(target, { mode: 0o700 }, callback)
+    },
     rmdirSync: releaseDirectory,
     rmdir: (target: PathLike, callback: (error?: NodeJS.ErrnoException | null) => void) => {
       try {
@@ -45,7 +80,8 @@ export const acquireConfigLease = Effect.fn("ConfigLease.acquire")(function*(pat
       try: () => lockfile.lock(path, {
         realpath: false,
         lockfilePath: lockPath,
-        stale: 10_000,
+        // Stale locks are removed above, because the library can remove a lock that was just taken.
+        stale: Number.MAX_SAFE_INTEGER,
         update: 2000,
         retries: { retries, minTimeout: 50, maxTimeout: 100, factor: 1.2 },
         onCompromised: () => { compromised = true },
@@ -68,7 +104,7 @@ export const acquireConfigLease = Effect.fn("ConfigLease.acquire")(function*(pat
       try: () => {
         const current = fs.statSync(lockPath, { bigint: true })
 
-        if (compromised || owner === undefined || !sameOwner(owner, current) || Number(current.mtimeNs / 1_000_000n) < clock.currentTimeMillisUnsafe() - 10_000) {
+        if (compromised || owner === undefined || !sameOwner(owner, current) || Number(current.mtimeNs / 1_000_000n) < clock.currentTimeMillisUnsafe() - STALE_MS) {
           throw new ConfigLeaseError({ operation: "write" })
         }
 

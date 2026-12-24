@@ -29,6 +29,20 @@ const shellReviewed = {
 }
 
 describe("Jevvy initializer", () => {
+  it.effect("keeps comments inside the provider it updates, and drops settings that no longer apply", () => Effect.gen(function*() {
+    const original = '{ "provider": "custom", "providers": { "custom": {\n  // my server\n  "endpoint": "http://localhost:1",\n  "model": "old",\n  "apiKey": "old-key"\n} } }'
+    const updated = yield* renderJevvyConfig(original, { provider: "custom", endpoint: "http://localhost:1", model: "new" })
+    expect(updated).toContain("// my server")
+    expect(parse(updated).providers.custom).toEqual({ endpoint: "http://localhost:1", model: "new" })
+  }))
+
+  it.effect.each([null, "zen", [], { typesafe: "secret" }])("explains a wrong providers setting instead of crashing: %j", (providers) => Effect.gen(function*() {
+    const existing = JSON.stringify({ provider: "zen", providers })
+    const result = yield* renderJevvyConfig(existing, { provider: "typesafe", apiKey: Redacted.make("new-key") }).pipe(Effect.flip)
+    expect(result.message).toContain("providers")
+    expect(result.message).not.toContain("secret")
+  }))
+
   it.effect.each(["zen", "typesafe", "openrouter", "vercel"] as const)("preserves %s model when rotating keys and switching away and back", (provider) => Effect.gen(function*() {
     for (const apiKey of [undefined, "old-key"]) {
       const original = JSON.stringify({ provider, providers: { [provider]: { model: "jev-1.13", apiKey } } })

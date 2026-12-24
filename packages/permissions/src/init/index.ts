@@ -380,6 +380,12 @@ export const renderJevvyConfig = Effect.fn("Init.renderJevvyConfig")(function*(
     })
   }
 
+  if (document.providers !== undefined && !Schema.is(ConfigRoot)(document.providers)) return yield* invalidExistingConfig("providers has an invalid value")
+
+  const savedProvider = Schema.is(ConfigRoot)(document.providers) ? document.providers[provider.provider] : undefined
+
+  if (savedProvider !== undefined && !Schema.is(ConfigRoot)(savedProvider)) return yield* invalidExistingConfig(`providers.${provider.provider} has an invalid value`)
+
   let preserveLayaPolicy = false
 
   if (!("saved" in provider) && provider.provider === "laya") {
@@ -422,7 +428,12 @@ export const renderJevvyConfig = Effect.fn("Init.renderJevvyConfig")(function*(
   } else if (provider.provider === "zen" || provider.provider === "typesafe" || provider.provider === "openrouter" || provider.provider === "vercel") {
     updated = updateJsonc(updated, ["providers", provider.provider, "apiKey"], settings?.apiKey)
   } else {
-    updated = updateJsonc(updated, ["providers", provider.provider], provider.provider === "laya" ? settings ?? {} : settings)
+    if (savedProvider !== undefined) {
+      // One field at a time keeps the user's comments.
+      for (const field of new Set([...Object.keys(savedProvider), ...Object.keys(settings ?? {})])) {
+        updated = updateJsonc(updated, ["providers", provider.provider, field], settings?.[field])
+      }
+    } else updated = updateJsonc(updated, ["providers", provider.provider], provider.provider === "laya" ? settings ?? {} : settings)
   }
 
   if (transcriptNotes !== undefined) updated = yield* updateTranscriptNotes(updated, document, transcriptNotes)

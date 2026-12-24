@@ -3,7 +3,7 @@ import * as FileSystem from "effect/FileSystem"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
-import { applyEdits, modify, parse } from "jsonc-parser"
+import { applyEdits, createScanner, findNodeAtLocation, modify, parse, parseTree, SyntaxKind } from "jsonc-parser"
 import type { ParseError } from "jsonc-parser"
 import { Rule, lastShellCatchAll, shellReviewMode, specificShellRules } from "../opencode/ask-rule.ts"
 import type { ShellReviewMode } from "../opencode/ask-rule.ts"
@@ -63,6 +63,46 @@ export const addShellAsk = (raw: string): string | undefined => {
   return applyEdits(raw, modify(raw, ["permissions", index], SHELL_ASK, { formattingOptions, isArrayInsertion: true }))
 }
 
+/** Offset of the comma between two offsets that hold only blanks, comments, and commas. */
+const findComma = (raw: string, from: number, to: number): number | undefined => {
+  const scanner = createScanner(raw, true)
+  scanner.setPosition(from)
+
+  return scanner.scan() === SyntaxKind.CommaToken && scanner.getTokenOffset() < to ? scanner.getTokenOffset() : undefined
+}
+
+/** Removes one rule and its comma. `jsonc-parser` would also remove the user's comments, or break a compact list. */
+const removeRule = (raw: string, index: number): string | undefined => {
+  const root = parseTree(raw, [], { allowTrailingComma: true })
+  const list = root === undefined ? undefined : findNodeAtLocation(root, ["permissions"])
+  const rule = list?.children?.[index]
+
+  if (list === undefined || rule === undefined) return undefined
+
+  const end = rule.offset + rule.length
+  const previous = list.children?.[index - 1]
+  const following = findComma(raw, end, list.offset + list.length)
+  const comma = following ?? (previous === undefined ? undefined : findComma(raw, previous.offset + previous.length, rule.offset))
+  const without = (text: string, from: number, to: number) => text.slice(0, from) + text.slice(to)
+  let updated = raw
+  let start = rule.offset
+
+  if (comma !== undefined && comma > start) updated = without(updated, comma, comma + 1)
+
+  updated = without(updated, start, end)
+
+  if (comma !== undefined && comma < start) {
+    updated = without(updated, comma, comma + 1)
+    start--
+  }
+
+  // Drops the line when nothing else is on it.
+  const lineStart = updated.lastIndexOf("\n", start - 1) + 1
+  const nextLine = updated.indexOf("\n", start) + 1
+
+  return nextLine > 0 && lineStart > 0 && updated.slice(lineStart, nextLine).trim() === "" ? without(updated, lineStart, nextLine) : updated
+}
+
 /** Removes the rule `init` adds. `undefined` means the config does not contain it. */
 export const removeShellAsk = (raw: string): string | undefined => {
   const errors: ParseError[] = []
@@ -73,7 +113,7 @@ export const removeShellAsk = (raw: string): string | undefined => {
   const index = (document.value.permissions ?? []).reduce((last, rule, position) =>
     rule.action === SHELL_ASK.action && rule.resource === SHELL_ASK.resource && rule.effect === SHELL_ASK.effect ? position : last, -1)
 
-  return index < 0 ? undefined : applyEdits(raw, modify(raw, ["permissions", index], undefined, {}))
+  return index < 0 ? undefined : removeRule(raw, index)
 }
 
 const globalConfigFile = Effect.fn("Init.opencodeConfigFile")(function*() {
@@ -108,13 +148,19 @@ const editShellRules = Effect.fn("Init.editShellRules")(function*(
 
   if (updated === undefined) return false
 
-  yield* fs.writeFileString(file, updated)
+  // Leaves the file alone if someone else changed it meanwhile.
+  const restore = fs.readFileString(file).pipe(
+    Effect.flatMap((current) => current === updated ? fs.writeFileString(file, original) : Effect.void),
+  )
 
-  const after = yield* readShellRules()
+  const after = yield* fs.writeFileString(file, updated).pipe(
+    Effect.andThen(readShellRules()),
+    Effect.onInterrupt(() => Effect.ignore(restore)),
+  )
 
   if (Option.isSome(after) && intended(before.value, after.value)) return true
 
-  yield* fs.writeFileString(file, original)
+  yield* restore
 
   return false
 }, Effect.orElseSucceed(() => false))

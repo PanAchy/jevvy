@@ -82,6 +82,11 @@ export const createReviewControl = Effect.fn("ReviewControl.create")(function*(p
         formattingOptions,
       }))
 
+      // With a setting written twice, the edit changes the first and the last one counts.
+      const saved = (yield* decodeControls(formatted)).permissions[harness]?.enabled
+
+      if (saved !== state.enabled) return yield* new ReviewControlError({ operation: "parse" })
+
       return { content: formatted, value: state }
     })).pipe(Effect.mapError((error) => new ReviewControlError({ operation: error.operation })))
   })

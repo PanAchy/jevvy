@@ -15,7 +15,7 @@ import { RemoveError, RemovePlatform } from "../src/init/remove.ts"
 import type { RemovalState } from "../src/init/remove.ts"
 import { jevvyPluginSpecs } from "../src/init/installed.ts"
 
-const everywhere: RemovalState = { installed: ["opencode", "claude"], unchecked: [], hasConfig: true, hasHistory: true, hasShellAsk: true }
+const everywhere: RemovalState = { installed: ["opencode", "claude"], unchecked: [], failed: [], hasConfig: true, hasHistory: true, hasShellAsk: true }
 
 const keep: RemoveOptions = { harnesses: [], deleteConfig: false, deleteHistory: false, removeShellAsk: false }
 
@@ -43,6 +43,7 @@ describe("removing Jevvy", () => {
     ["removes one harness", { harnesses: ["claude"] }, everywhere, ["uninstall:claude"]],
     ["deletes what was asked for, after uninstalling", { deleteConfig: true, deleteHistory: true, removeShellAsk: true }, everywhere,
       ["uninstall:opencode", "uninstall:claude", "shell-ask", "history", "config"]],
+    ["deletes settings when another harness's command does not exist", { deleteConfig: true }, { ...everywhere, installed: ["opencode"], unchecked: ["claude"] }, ["uninstall:opencode", "config"]],
     ["deletes leftovers when nothing is installed", { deleteConfig: true }, { ...everywhere, installed: [] }, ["config"]],
   ] as const)("%s", ([, options, state, expected]) => Effect.gen(function*() {
     const events: string[] = []
@@ -53,6 +54,7 @@ describe("removing Jevvy", () => {
 
   it.effect.each([
     ["another harness still uses the data", { harnesses: ["claude"], deleteHistory: true }, everywhere],
+    ["a harness that may use the data could not be checked", { deleteConfig: true }, { ...everywhere, installed: ["opencode"], unchecked: ["claude"], failed: ["claude"] }],
     ["a chosen harness could not be checked", { harnesses: ["opencode"] }, { ...everywhere, installed: ["claude"], unchecked: ["opencode"] }],
   ] as const)("stops before changing anything when %s", ([, options, state]) => Effect.gen(function*() {
     const events: string[] = []
@@ -78,6 +80,8 @@ describe("removing Jevvy", () => {
     yield* fs.makeDirectory(metrics, { recursive: true })
     yield* fs.writeFileString(configPath, "{}")
     yield* fs.writeFileString(paths.join(directory, "jevvy-provider-health.json"), "{}")
+    yield* fs.makeDirectory(paths.join(directory, ".jevvy-write-crashed"))
+    yield* fs.writeFileString(paths.join(directory, ".jevvy-write-crashed", "file"), "secret-key")
     yield* fs.writeFileString(paths.join(metrics, "history.sqlite"), "")
     yield* fs.writeFileString(paths.join(metrics, "mine.txt"), "keep")
     const platform = yield* RemovePlatform
@@ -86,10 +90,27 @@ describe("removing Jevvy", () => {
 
     expect(yield* fs.readDirectory(metrics)).toEqual(["mine.txt"])
     expect(yield* fs.readDirectory(directory)).toEqual(["metrics"])
+    yield* platform.deleteHistory(configPath)
+    expect(yield* fs.readDirectory(metrics)).toEqual(["mine.txt"])
     yield* fs.remove(paths.join(metrics, "mine.txt"))
+    yield* fs.writeFileString(paths.join(metrics, "history.sqlite"), "")
     yield* platform.deleteHistory(configPath)
     yield* platform.deleteConfig(configPath)
     expect(yield* fs.exists(metrics)).toBe(false)
+  }).pipe(Effect.scoped, Effect.provide(Layer.provideMerge(RemovePlatform.layer, NodeServices.layer))))
+
+  it.effect("deletes the file behind a linked configuration too, since it can hold a key", () => Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const paths = yield* Path.Path
+    const root = yield* fs.makeTempDirectoryScoped()
+    const configPath = paths.join(root, "jevvy", "jevvy.jsonc")
+    const target = paths.join(root, "dotfiles.jsonc")
+    yield* fs.makeDirectory(paths.dirname(configPath))
+    yield* fs.writeFileString(target, "{}")
+    yield* fs.symlink(target, configPath)
+    yield* (yield* RemovePlatform).deleteConfig(configPath)
+    expect(yield* fs.exists(target)).toBe(false)
+    expect(yield* fs.exists(paths.dirname(configPath))).toBe(false)
   }).pipe(Effect.scoped, Effect.provide(Layer.provideMerge(RemovePlatform.layer, NodeServices.layer))))
 
   it("finds every way OpenCode's config names Jevvy", () => {
@@ -106,6 +127,21 @@ describe("removing Jevvy", () => {
     expect(parse(removeShellAsk(JSON.stringify({ model: "a/b", permissions: [ask, deny] })) ?? "")).toEqual({ model: "a/b", permissions: [deny] })
     expect(removeShellAsk(JSON.stringify({ permissions: [{ ...ask, action: "*" }, deny] }))).toBeUndefined()
     expect(removeShellAsk("{")).toBeUndefined()
+  })
+
+  const rule = '{ "action": "shell", "resource": "*", "effect": "ask" }'
+
+  it.each([
+    ["alone on a line", `{ "permissions": [${rule}] }`, '{ "permissions": [] }'],
+    ["last in a compact list", `{"permissions":[{"action":"edit","resource":"*","effect":"ask"},${rule}]}`, '{"permissions":[{"action":"edit","resource":"*","effect":"ask"}]}'],
+    ["before a comment", `{\n  "permissions": [\n    ${rule},\n    // never push\n    { "action": "shell", "resource": "git push *", "effect": "deny" }\n  ]\n}\n`,
+      '{\n  "permissions": [\n    // never push\n    { "action": "shell", "resource": "git push *", "effect": "deny" }\n  ]\n}\n'],
+    ["last, after a comment", `{\n  "permissions": [\n    { "action": "edit", "resource": "*", "effect": "ask" }, // mine\n    ${rule}\n  ]\n}\n`,
+      '{\n  "permissions": [\n    { "action": "edit", "resource": "*", "effect": "ask" } // mine\n  ]\n}\n'],
+    ["with a trailing comma", `{\n  "permissions": [\n    { "action": "edit", "resource": "*", "effect": "ask" },\n    ${rule},\n  ],\n}\n`,
+      '{\n  "permissions": [\n    { "action": "edit", "resource": "*", "effect": "ask" },\n  ],\n}\n'],
+  ])("removes the rule %s and nothing else", (_name, before, after) => {
+    expect(removeShellAsk(before)).toBe(after)
   })
 })
 
