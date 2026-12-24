@@ -4,7 +4,7 @@
 
 **Fast probabilistic judgments inside coding-agent workflows**
 
-Plugins for coding agents, powered by fast decision models such as TypeSafe's [Jev](https://typesafe.ai).
+A plugin collection powered by decision models.
 
 </div>
 
