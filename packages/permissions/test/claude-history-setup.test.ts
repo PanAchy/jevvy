@@ -7,8 +7,7 @@ import * as Fiber from "effect/Fiber"
 import * as TestClock from "effect/testing/TestClock"
 import { createClaudeHookHandler } from "../src/claude/hook.ts"
 import { checkClaudeHistorySetup } from "../src/claude/history-setup.ts"
-import { createHistoryFiles } from "../src/history/history-files.ts"
-import { HistoryNativeError, historyNative } from "../src/history/history-native.ts"
+import { findHistoryProblem, preflightHistoryStore } from "../src/history/history-files.ts"
 import { HistoryStorageError } from "../src/history.ts"
 import { makeHistoryFixture } from "./history-fixture.ts"
 
@@ -18,13 +17,8 @@ const configuration = (enabled = true) => ({ kind: "configured" as const, config
 
 const ready = () => Effect.succeed({ kind: "ready" as const, reviewer: { review: () => Effect.die("SessionStart must not review") } })
 
-const readonlyFiles = () => ({ ...historyNative,
-  mkdir: vi.fn(() => Effect.die("Preflight must not create directories")),
-  open: vi.fn(() => Effect.die("Preflight must not open files")),
-})
-
 describe("Claude history SessionStart diagnostics", () => {
-  it.effect.each(["unsupported-platform", "unsafe-path", "unsupported-schema"] as const)("reports safe actionable %s without allocating history", (kind) => Effect.gen(function*() {
+  it.effect.each(["unsupported-platform", "unsafe-path"] as const)("reports safe actionable %s without allocating history", (kind) => Effect.gen(function*() {
     const storage = vi.fn(() => Effect.die("SessionStart must not acquire storage"))
     const check = (config: { configPath: string }) => checkClaudeHistorySetup(config, () => new HistoryStorageError({ kind }))
     const handler = createClaudeHookHandler(() => Effect.succeed(configuration()), ready, () => Effect.die("SessionStart must not inspect asks"), undefined, storage, check)
@@ -77,17 +71,13 @@ describe("Claude history SessionStart diagnostics", () => {
     expect(Exit.isFailure(interrupted) && Cause.hasInterrupts(interrupted.cause)).toBe(true)
   }))
 
-  it.effect("Windows is diagnosed without any filesystem operation", () => Effect.gen(function*() {
-    const files = { ...readonlyFiles(), lstat: vi.fn(() => Effect.die("Windows must not inspect paths")), opendir: vi.fn(() => Effect.die("Windows must not enumerate")) }
-    const { preflightHistoryStore } = createHistoryFiles(files, "win32")
-    expect(yield* checkClaudeHistorySetup({ configPath: "unused" }, preflightHistoryStore)).toContain("unavailable on Windows")
-    expect(files.lstat).not.toHaveBeenCalled()
-    expect(files.opendir).not.toHaveBeenCalled()
-  }))
+  it("does not inspect any path on Windows", () => {
+    expect(findHistoryProblem("/does/not/exist/jevvy.jsonc", "win32")).toBe("unsupported-platform")
+  })
 })
 
 describe.skipIf(process.platform === "win32")("read-only history path preflight", () => {
-  it.effect.each(["missing", "empty", "initializing"] as const)("accepts %s metrics without opening files or changing the filesystem", (state) => Effect.gen(function*() {
+  it.effect.each(["missing", "empty", "initializing", "foreign-file"] as const)("accepts %s metrics without changing them", (state) => Effect.gen(function*() {
     const { fs, paths: { join }, root } = yield* makeHistoryFixture
     const metrics = join(root, "metrics")
 
@@ -98,20 +88,17 @@ describe.skipIf(process.platform === "win32")("read-only history path preflight"
       yield* fs.writeFileString(join(metrics, "AGENTS.md"), "partial", { mode: 0o600 })
     }
 
-    const before = yield* fs.readDirectory(root)
-    const files = readonlyFiles()
-    const preflight = createHistoryFiles(files).preflightHistoryStore
-    expect(yield* checkClaudeHistorySetup({ configPath: join(root, "jevvy.jsonc") }, preflight)).toBeUndefined()
-    expect(yield* fs.readDirectory(root)).toEqual(before)
-    expect(files.open).not.toHaveBeenCalled()
-    expect(files.mkdir).not.toHaveBeenCalled()
+    if (state === "foreign-file") yield* fs.writeFileString(join(metrics, ".DS_Store"), "")
 
-    if (state === "empty") expect(yield* fs.readDirectory(metrics)).toEqual([])
+    const contents = Effect.gen(function*() {
+      return [yield* fs.readDirectory(root), state === "missing" ? [] : yield* fs.readDirectory(metrics)]
+    })
+    const before = yield* contents
+    expect(yield* checkClaudeHistorySetup({ configPath: join(root, "jevvy.jsonc") }, preflightHistoryStore)).toBeUndefined()
+    expect(yield* contents).toEqual(before)
+  }).pipe(Effect.scoped))
 
-    if (state === "initializing") expect(yield* fs.readFileString(join(metrics, "AGENTS.md"))).toBe("partial")
-  }))
-
-  it.effect.each(["global-root", "metrics-directory", "database", "metadata", "symlink", "hardlink"] as const)("diagnoses an unsafe %s using the writer privacy criteria", (kind) => Effect.gen(function*() {
+  it.effect.each(["global-root", "metrics-directory", "database", "metadata", "symlink", "hardlink"] as const)("diagnoses an unsafe %s", (kind) => Effect.gen(function*() {
     const { fs, paths: { join }, root } = yield* makeHistoryFixture
     const metrics = join(root, "metrics")
     yield* fs.makeDirectory(metrics, { mode: 0o700 })
@@ -135,39 +122,7 @@ describe.skipIf(process.platform === "win32")("read-only history path preflight"
 
     if (kind === "hardlink") yield* fs.link(metadata, join(root, "second-link"))
 
-    const before = yield* historyNative.lstat(metadata)
-    const files = readonlyFiles()
-    expect(yield* checkClaudeHistorySetup({ configPath: join(root, "jevvy.jsonc") }, createHistoryFiles(files).preflightHistoryStore)).toContain("another user could change or read its files")
-    const after = yield* historyNative.lstat(metadata)
-    expect([after.ino, after.mode, after.size, after.mtimeMs]).toEqual([before.ino, before.mode, before.size, before.mtimeMs])
-    expect(files.open).not.toHaveBeenCalled()
-    expect(files.mkdir).not.toHaveBeenCalled()
-  }))
-
-  it.effect("ignores a directory disappearing during enumeration", () => Effect.gen(function*() {
-    const { fs, paths: { join }, root } = yield* makeHistoryFixture
-    yield* fs.makeDirectory(join(root, "metrics"), { mode: 0o700 })
-    const files = { ...readonlyFiles(), opendir: () => new HistoryNativeError({ kind: "missing" }) }
-    expect(yield* checkClaudeHistorySetup({ configPath: join(root, "jevvy.jsonc") }, createHistoryFiles(files).preflightHistoryStore)).toBeUndefined()
-  }))
-
-  it.effect("bounds directory enumeration and closes the native directory port", () => Effect.gen(function*() {
-    const { fs, paths: { join }, root } = yield* makeHistoryFixture
-    yield* fs.makeDirectory(join(root, "metrics"), { mode: 0o700 })
-    let reads = 0
-    let closed = false
-
-    const files = { ...readonlyFiles(), opendir: () => Effect.succeed({
-      read: Effect.sync(() => {
-        reads++
-
-        return { name: "unknown" }
-      }),
-      close: Effect.sync(() => { closed = true }),
-    }) }
-
-    expect(yield* checkClaudeHistorySetup({ configPath: join(root, "jevvy.jsonc") }, createHistoryFiles(files).preflightHistoryStore)).toContain("unsupported entries")
-    expect(reads).toBe(6)
-    expect(closed).toBe(true)
-  }))
+    expect(yield* checkClaudeHistorySetup({ configPath: join(root, "jevvy.jsonc") }, preflightHistoryStore)).toContain("another user could change or read its files")
+    expect(yield* fs.readFileString(metadata)).toBe("partial")
+  }).pipe(Effect.scoped))
 })

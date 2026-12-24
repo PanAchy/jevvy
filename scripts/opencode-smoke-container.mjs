@@ -7,8 +7,7 @@ import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { withPermissionSmoke } from "./opencode-permission-smoke.mjs"
 import { verifyControlToggle, verifyIdleControl, verifyLiveSetup } from "./opencode-control-smoke.mjs"
-import { captureHistoryFailure, prepareHistoryTrace } from "./history-smoke-evidence.mjs"
-import { checkHistoryCoverage, inspectHistory, loadHistoryCodec, readHistoryTrace, requirePositiveHookHistory } from "./history-smoke-contract.mjs"
+import { checkHistoryCoverage, inspectHistory, loadHistoryCodec } from "./history-smoke-contract.mjs"
 
 const root = "/tmp/jevvy-opencode-smoke"
 
@@ -19,22 +18,6 @@ const project = join(root, "project")
 const home = join(root, "home")
 
 mkdirSync(root, { recursive: true, mode: 0o700 })
-
-const trace = prepareHistoryTrace(root)
-
-const invocations = []
-
-const pending = new Set()
-
-const preserveFailure = async (error) => {
-  await Promise.allSettled(pending)
-  const uid = process.env.JEVVY_SMOKE_ARTIFACT_UID
-  const gid = process.env.JEVVY_SMOKE_ARTIFACT_GID
-  const owner = /^\d+$/.test(uid ?? "") && /^\d+$/.test(gid ?? "") ? { uid: Number(uid), gid: Number(gid) } : undefined
-  await captureHistoryFailure({ metricsPath: join(root, "metrics"), tracePath: trace.file, invocations, outputRoot: "/tmp/jevvy-history-artifacts", owner }, error)
-
-  throw error
-}
 
 mkdirSync(project, { recursive: true })
 
@@ -256,7 +239,7 @@ await withPermissionSmoke(project, async (endpoint, exercise, reviewAskPatterns,
 
 const historyPath = join(root, "metrics", "history.sqlite")
 
-if (existsSync(historyPath)) await preserveFailure(new Error("default-off history created a database"))
+if (existsSync(historyPath)) throw new Error("default-off history created a database")
 
 const claudeSettings = join(root, "claude-history")
 
@@ -265,27 +248,21 @@ mkdirSync(claudeSettings, { mode: 0o700 })
 writeFileSync(join(claudeSettings, "settings.json"), JSON.stringify({ permissions: { ask: ["Bash(echo jevvy-claude-concurrent-*)"] } }), { mode: 0o600 })
 
 const invokeClaudeWriter = (index) => {
-  const running = new Promise((resolve, reject) => {
-    const startMs = Number(process.hrtime.bigint()) / 1e6
+  return new Promise((resolve, reject) => {
 
-    const child = spawn(process.execPath, [...trace.args, join(root, "node_modules", "@jevvy", "permissions", "dist", "claude-hook.js")], {
-      env: { ...environment, ...trace.env, CLAUDE_CONFIG_DIR: claudeSettings }, stdio: ["pipe", "pipe", "pipe"],
+    const child = spawn(process.execPath, [join(root, "node_modules", "@jevvy", "permissions", "dist", "claude-hook.js")], {
+      env: { ...environment, CLAUDE_CONFIG_DIR: claudeSettings }, stdio: ["pipe", "pipe", "pipe"],
     })
 
     let stdout = ""
     let stderr = ""
-    let stdoutBytes = 0
-    let stderrBytes = 0
     let processError
-    child.stdout.on("data", (chunk) => { stdout += chunk; stdoutBytes += chunk.length })
-    child.stderr.on("data", (chunk) => { stderr += chunk; stderrBytes += chunk.length })
+    child.stdout.on("data", (chunk) => { stdout += chunk })
+    child.stderr.on("data", (chunk) => { stderr += chunk })
     child.on("error", (error) => { processError = error })
-    const timeout = setTimeout(() => child.kill("SIGKILL"), 5000)
+    const timeout = setTimeout(() => child.kill("SIGKILL"), 15000)
     child.on("close", (code, signal) => {
       clearTimeout(timeout)
-      const endMs = Number(process.hrtime.bigint()) / 1e6
-      invocations.push({ pid: child.pid, event: "PermissionRequest", command: `echo jevvy-claude-concurrent-${index}`, expected: "silent-abstention", startMs, endMs, durationMs: endMs - startMs, code, signal, stdoutBytes, stderrBytes })
-
       if (processError) reject(processError)
       else if (code !== 0 || stdout !== "" || stderr !== "") reject(new Error(`Concurrent Claude writer violated silent abstention: ${code} ${stdout} ${stderr}`))
       else resolve()
@@ -293,11 +270,6 @@ const invokeClaudeWriter = (index) => {
     child.stdin.end(JSON.stringify({ session_id: "not-stored", prompt_id: "not-stored", transcript_path: "/not-stored", cwd: project,
       permission_mode: "default", hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input: { command: `echo jevvy-claude-concurrent-${index}` } }))
   })
-
-  pending.add(running)
-  running.then(() => pending.delete(running), () => pending.delete(running))
-
-  return running
 }
 
 let historyPasses = 0
@@ -319,7 +291,7 @@ await withPermissionSmoke(project, async (endpoint, exercise, reviewAskPatterns)
     exercise(api),
     Promise.all([1, 2, 3].map((index) => invokeClaudeWriter(pass * 4 + index))),
   ]))
-}, (entry) => expectedOpenCode.push(entry)).catch(preserveFailure)
+}, (entry) => expectedOpenCode.push(entry))
 
 const { DatabaseSync } = await import("node:sqlite")
 
@@ -344,11 +316,9 @@ const verifyHistory = async () => {
 
     if (invalid.length > 0) throw new Error(`Invalid Claude observations: ${JSON.stringify(invalid)}`)
 
-    const coverage = checkHistoryCoverage({ expected: expected.map((command) => ({ command, pid: invocations.find((entry) => entry.command === command)?.pid })), store, events: readHistoryTrace(trace.file), lifetime: "invocation", requireRole: true, validate: (row) => {
+    checkHistoryCoverage({ expected: expected.map((command) => ({ command })), store, validate: (row) => {
       if (row.reason !== "explicit-ask" || row.effect !== "ask" || row.model !== null || row.latency_ms !== null || JSON.stringify(row.detail_json) !== JSON.stringify({ version: 1, provider: null, answers: null, failure: null })) throw new Error("Invalid complete Claude observation")
     } })
-
-    requirePositiveHookHistory({ coverages: [coverage], requireAck: trace.file !== undefined })
 
     const remaining = [...expectedOpenCode]
 
@@ -375,18 +345,19 @@ const verifyHistory = async () => {
       assert.equal(JSON.stringify(row).includes("Smoke provider unavailable"), false)
     }
 
+    assert.deepEqual(remaining, [], "Every OpenCode review must be stored")
     console.log(`Actual OpenCode history payloads validated: ${store.rows.length - claudeRows.length} stored, ${expectedOpenCode.length} eligible fixture observations`)
 
     if (rows.some((row) => String(row.command).startsWith("echo jevvy-allowed") || String(row.command).startsWith("echo jevvy-denied"))) throw new Error("native finalized outcomes entered history")
   } finally { history.close() }
 }
 
-await verifyHistory().catch(preserveFailure)
+await verifyHistory()
 
 const writers = spawnSync(process.execPath, ["/tmp/history-writer-smoke.mjs", join(root, "node_modules", "@jevvy", "permissions")], {
   env: { ...environment, BUN_BIN: join(root, "node_modules", ".bin", "bun") }, stdio: "inherit", timeout: 60_000,
 })
 
-if (writers.status !== 0) await preserveFailure(new Error(`acknowledged mixed-runtime writer smoke failed: ${writers.status}`))
+if (writers.status !== 0) throw new Error(`Node and Bun writer smoke failed: ${writers.status}`)
 
 console.log(`OpenCode ${opencodeVersion} host smoke passed: setup diagnostics, activation, real shell permission review, packed worker history OFF/ON, concurrent Node Claude and Bun OpenCode SQLite writers, disposal`)

@@ -122,6 +122,9 @@ export const StoredHistoryRow = Schema.Struct({
 
 export const decodeHistoryRow = Schema.decodeUnknownEffect(StoredHistoryRow, { onExcessProperty: "error" })
 
+/** Half of a surrogate pair cannot be stored as UTF-8, and the row would no longer match its recorded size. */
+const wellFormed = (text: string): string => text.replace(/\p{Surrogate}/gu, "\uFFFD")
+
 export const projectHistory = (input: HistoryObservation, id: string): HistoryEvent | undefined => {
   if (input.command.length > HISTORY_EVENT_BYTES || !Number.isFinite(input.tsMs) || Math.abs(input.tsMs) > 8_640_000_000_000_000) return undefined
   const result = input.result
@@ -148,7 +151,7 @@ export const projectHistory = (input: HistoryObservation, id: string): HistoryEv
       const answer = judgment.answers[name]
 
       if (answer === undefined) return undefined
-      Object.defineProperty(projected, name, { value: { type: answer.type, noul: answer.noul }, enumerable: true })
+      Object.defineProperty(projected, wellFormed(name), { value: { type: answer.type, noul: answer.noul }, enumerable: true })
     }
 
     answers = projected
@@ -161,8 +164,8 @@ export const projectHistory = (input: HistoryObservation, id: string): HistoryEv
     ts: new Date(input.tsMs).toISOString(),
     effect: result === "explicit-ask" ? "ask" : result.effect,
     reason,
-    command: input.command,
-    model: judgment?.model ?? null,
+    command: wellFormed(input.command),
+    model: judgment === undefined ? null : wellFormed(judgment.model),
     latencyMs: reason === "explicit-ask" ? null : input.latencyMs,
     detail: {
       version: 1,
@@ -182,7 +185,7 @@ export const projectHistory = (input: HistoryObservation, id: string): HistoryEv
   return Option.isSome(decoded) && eventBytes(decoded.value) <= HISTORY_EVENT_BYTES ? decoded.value : undefined
 }
 
-export const HistoryProblem = Schema.Literals(["unsupported-platform", "unsafe-path", "unsupported-schema", "busy", "storage", "overflow", "oversized", "worker"])
+export const HistoryProblem = Schema.Literals(["unsupported-platform", "unsafe-path", "unsupported-schema", "busy", "storage", "worker"])
 
 export type HistoryProblem = typeof HistoryProblem.Type
 

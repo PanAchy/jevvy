@@ -9,8 +9,7 @@ import { acquireClaudeReviewer, createClaudeHookHandler, loadClaudeConfiguration
 import { globalJevvyConfigPath } from "../config.ts"
 import { createReviewControl } from "../review-control.ts"
 import { loadAskRules } from "./ask-rules.ts"
-import { createHistoryObserver } from "../history/observer.ts"
-import { claudeHistoryWorkersLayer } from "../history/history-transport.ts"
+import { createImmediateHistory } from "../history/observer.ts"
 import { checkClaudeHistorySetup } from "./history-setup.ts"
 
 const handleInvocation = Effect.fn("ClaudeCode.handleInvocation")(function*() {
@@ -24,12 +23,15 @@ const handleInvocation = Effect.fn("ClaudeCode.handleInvocation")(function*() {
   const control = yield* createReviewControl(globalJevvyConfigPath())
 
   const handle = createClaudeHookHandler(loadClaudeConfiguration, acquireClaudeReviewer, loadAskRules, control,
-    (configuration) => createHistoryObserver({ ...configuration, lifetime: "invocation", report: () => {} }).pipe(Effect.provide(claudeHistoryWorkersLayer)), checkClaudeHistorySetup)
+    ({ configPath }) => Effect.succeed(createImmediateHistory(configPath)), checkClaudeHistorySetup)
 
   const output = yield* handle(raw)
 
   if (output !== undefined) yield* Stream.run(Stream.succeed(JSON.stringify(output)), stdio.stdout())
 })
+
+// Node warns that its SQLite is experimental, which Claude Code would show as hook output.
+process.removeAllListeners("warning")
 
 const run = async (): Promise<void> => {
   try {

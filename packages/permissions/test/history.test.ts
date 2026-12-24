@@ -8,7 +8,6 @@ import * as Schema from "effect/Schema"
 import * as TestClock from "effect/testing/TestClock"
 import { Session } from "@opencode/schema/session"
 import { HISTORY_EVENT_BYTES, HistoryEvent, StoredHistoryRow, decodeHistoryRow, eventBytes, projectHistory } from "../src/history.ts"
-import { HistoryCommand, HistoryReply } from "../src/history/history-protocol.ts"
 import type { HistoryObservation } from "../src/history.ts"
 import { createPermissionReviewer } from "../src/engine.ts"
 import type { PermissionReview } from "../src/engine.ts"
@@ -91,15 +90,19 @@ describe("review history projection", () => {
     expect(projectHistory(input({ effect: "allow", judgments: [{ ...judgment, answers: { bad: { type: "noul", noul: NaN } } }] }), id)).toBeUndefined()
   })
 
-  it("strictly decodes event and worker protocol boundaries", () => {
+  it("replaces half characters, which would no longer match the recorded size", () => {
+    const odd = "echo \ud83d end"
+    const event = projectHistory({ ...input({ effect: "allow", judgments: [{ ...judgment, resource: odd, answers: { "bad\udc00": { type: "noul", noul: 0 } } }] }), command: odd }, id)
+    expect(event).toMatchObject({ command: "echo \ufffd end", detail: { answers: { "bad\ufffd": { type: "noul", noul: 0 } } } })
+  })
+
+  it("strictly decodes events", () => {
     const event = projectHistory(input(), id)
 
     if (event === undefined) throw new Error("missing event")
     const decode = Schema.decodeUnknownOption(HistoryEvent, { onExcessProperty: "error" })
     expect(decode(Object.assign(Object.fromEntries(Object.entries(event)), { effect: "allow", reason: "explicit-ask" }))._tag).toBe("None")
     expect(decode(Object.assign(Object.fromEntries(Object.entries(event)), { endpoint: "secret-url" }))._tag).toBe("None")
-    expect(Schema.decodeOption(HistoryCommand)({ ...HistoryCommand.cases.Append.make({ sequence: 1, events: [event] }), events: Array.from({ length: 17 }, () => event) })._tag).toBe("None")
-    expect(Schema.decodeUnknownOption(HistoryReply, { onExcessProperty: "error" })({ ...HistoryReply.cases.Failed.make({ kind: "worker" }), message: "secret" })._tag).toBe("None")
   })
 })
 
