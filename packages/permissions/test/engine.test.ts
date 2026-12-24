@@ -8,6 +8,7 @@ import * as TestClock from "effect/testing/TestClock"
 import { createZenClient, JevProviderError } from "@jevvy/core"
 import type { JevClient, JevProviderError as JevProviderErrorType, JevRequest, JevResult } from "@jevvy/core"
 import { createPermissionReviewer } from "../src/engine.ts"
+import type { PermissionReviewer } from "../src/engine.ts"
 import type { ApprovalQuestions } from "../src/questions.ts"
 
 const answer = (value: number): JevResult => ({
@@ -198,7 +199,8 @@ describe("permission reviewer", () => {
 
       const cached = yield* reviewer.review({ action: "shell", resources: ["pwd"] })
       const exhausted = yield* reviewer.review({ action: "shell", resources: ["git status"] })
-      const duringCooldown = yield* reviewer.review({ action: "shell", resources: ["pwd"] })
+      const cachedDuringPause = yield* reviewer.review({ action: "shell", resources: ["pwd"] })
+      const duringPause = yield* reviewer.review({ action: "shell", resources: ["git log"] })
 
       yield* TestClock.adjust("5 minutes")
 
@@ -210,11 +212,8 @@ describe("permission reviewer", () => {
         reason: "unavailable",
         failure: { kind },
       })
-      expect(duringCooldown).toMatchObject({
-        effect: "ask",
-        reason: "unavailable",
-        failure: { kind },
-      })
+      expect(cachedDuringPause).toMatchObject({ effect: "allow" })
+      expect(duringPause).toMatchObject({ effect: "ask", reason: "unavailable", failure: { kind } })
       expect(afterCooldown).toMatchObject({ effect: "allow" })
       expect(evaluate).toHaveBeenCalledTimes(3)
     }),
@@ -279,6 +278,112 @@ describe("permission reviewer", () => {
 
     expect(yield* reviewer.review({ action: "shell", resources: ["pwd"] })).toMatchObject({ effect: "allow" })
     expect(evaluate).toHaveBeenCalledTimes(2)
+  }))
+
+  const outage = new JevProviderError({ message: "offline", provider: "zen", kind: "unavailable" })
+
+  const reviewAll = (reviewer: PermissionReviewer, commands: readonly string[]) => Effect.forEach(commands, (command) =>
+    reviewer.review({ action: "shell", resources: [command] }).pipe(Effect.map((review) => review.effect)))
+
+  it.effect("stops waiting for a provider that times out twice, then tries again", () => Effect.gen(function*() {
+    let answering = false
+    const evaluate = vi.fn(() => answering ? Effect.succeed(answer(0.01)) : Effect.never)
+    const reviewer = yield* createPermissionReviewer(fakeClient(evaluate), { provider: "zen" })
+    const first = yield* reviewAll(reviewer, ["one", "two", "three", "four"]).pipe(Effect.forkChild)
+    yield* TestClock.adjust("10 seconds")
+
+    expect(yield* Fiber.join(first)).toEqual(["ask", "ask", "ask", "ask"])
+    expect(evaluate).toHaveBeenCalledTimes(2)
+    expect(yield* reviewer.review({ action: "shell", resources: ["five"] })).toMatchObject({ failure: { provider: "zen", kind: "unavailable" } })
+
+    answering = true
+    yield* TestClock.adjust("1 minute")
+    expect(yield* reviewAll(reviewer, ["one", "two"])).toEqual(["allow", "allow"])
+  }))
+
+  it.effect("names the provider that did not answer in time", () => Effect.gen(function*() {
+    const reviewer = yield* createPermissionReviewer(fakeClient(() => Effect.never), { provider: "zen" })
+    const running = yield* reviewer.review({ action: "shell", resources: ["pwd"] }).pipe(Effect.forkChild)
+    yield* TestClock.adjust("5 seconds")
+
+    expect(yield* Fiber.join(running)).toMatchObject({ failure: { provider: "zen", kind: "unavailable", message: "zen did not answer within 5000 ms" } })
+  }))
+
+  it.effect("counts commands that fail together as one outage", () => Effect.gen(function*() {
+    const evaluate = vi.fn((): Effect.Effect<JevResult, JevProviderErrorType> => evaluate.mock.calls.length <= 3 ? Effect.never : Effect.succeed(answer(0.01)))
+    const reviewer = yield* createPermissionReviewer(fakeClient(evaluate), { provider: "zen" })
+
+    const running = yield* Effect.forEach(["one", "two", "three"], (command) =>
+      reviewer.review({ action: "shell", resources: [command] }), { concurrency: "unbounded" }).pipe(Effect.forkChild)
+
+    yield* TestClock.adjust("5 seconds")
+    yield* Fiber.join(running)
+    expect(yield* reviewAll(reviewer, ["four"])).toEqual(["allow"])
+  }))
+
+  it.effect.each([1, 2, 3, 5])("keeps waits short in a long outage with %s agents at once", (agents) => Effect.gen(function*() {
+    const evaluate = vi.fn(() => Effect.never)
+    const reviewer = yield* createPermissionReviewer(fakeClient(evaluate), { provider: "zen" })
+
+    yield* Effect.forEach(Array.from({ length: agents }, (_, agent) => agent), (agent) => Effect.gen(function*() {
+      yield* Effect.sleep(agent * 1500)
+
+      for (let command = 0; ; command++) {
+        yield* reviewer.review({ action: "shell", resources: [`${agent}-${command}`] })
+        yield* Effect.sleep(200)
+      }
+    }).pipe(Effect.forkChild))
+
+    yield* TestClock.adjust("10 minutes")
+    expect(evaluate.mock.calls.length).toBeLessThanOrEqual(agents * 12)
+  }))
+
+  it.effect("does not pause after a brief interruption, but pauses when it lasts, whatever Retry-After says", () => Effect.gen(function*() {
+    const evaluate = vi.fn(() => new JevProviderError({ message: "offline", provider: "zen", kind: "unavailable", retryAfterMs: 0 }))
+    const reviewer = yield* createPermissionReviewer(fakeClient(evaluate))
+    yield* reviewAll(reviewer, ["one", "two", "three"])
+    expect(evaluate).toHaveBeenCalledTimes(3)
+    yield* TestClock.adjust("1 second")
+    yield* reviewAll(reviewer, ["four", "five"])
+    expect(evaluate).toHaveBeenCalledTimes(4)
+  }))
+
+  it.effect("ignores a pause from the future after the clock moved back", () => Effect.gen(function*() {
+    const evaluate = vi.fn(() => new JevProviderError({ message: "Slow down", provider: "zen", kind: "rate-limited" }))
+    const reviewer = yield* createPermissionReviewer(fakeClient(evaluate))
+    yield* TestClock.setTime(7_200_000)
+    yield* reviewAll(reviewer, ["one", "two"])
+    expect(evaluate).toHaveBeenCalledTimes(1)
+    yield* TestClock.setTime(3_600_000)
+    yield* reviewAll(reviewer, ["three", "four"])
+    expect(evaluate).toHaveBeenCalledTimes(2)
+  }))
+
+  it.effect("starts counting again after an answer", () => Effect.gen(function*() {
+    const evaluate = vi.fn(() => evaluate.mock.calls.length % 2 === 1 ? outage : Effect.succeed(answer(0.01)))
+    const reviewer = yield* createPermissionReviewer(fakeClient(evaluate))
+
+    expect(yield* reviewAll(reviewer, ["one", "two", "three", "four"])).toEqual(["ask", "allow", "ask", "allow"])
+  }))
+
+  it.effect("does not pause on a rejected key, so a fixed key works at once", () => Effect.gen(function*() {
+    const evaluate = vi.fn(() => new JevProviderError({ message: "bad key", provider: "zen", kind: "authentication", status: 401 }))
+    const reviewer = yield* createPermissionReviewer(fakeClient(evaluate))
+    yield* reviewAll(reviewer, ["one", "two", "three"])
+
+    expect(evaluate).toHaveBeenCalledTimes(3)
+  }))
+
+  it.effect("never pauses longer than five minutes, whatever the provider asks for", () => Effect.gen(function*() {
+    const evaluate = vi.fn()
+      .mockReturnValueOnce(new JevProviderError({ message: "Slow down", provider: "zen", kind: "rate-limited", status: 429, retryAfterMs: 86_400_000 }))
+      .mockReturnValue(Effect.succeed(answer(0.01)))
+
+    const reviewer = yield* createPermissionReviewer(fakeClient(evaluate))
+    expect(yield* reviewAll(reviewer, ["one", "two"])).toEqual(["ask", "ask"])
+    expect(evaluate).toHaveBeenCalledOnce()
+    yield* TestClock.adjust("5 minutes")
+    expect(yield* reviewAll(reviewer, ["two"])).toEqual(["allow"])
   }))
 
   it.effect("abstains without a provider call when no resource exists", () => Effect.gen(function*() {

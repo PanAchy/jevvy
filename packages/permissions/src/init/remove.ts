@@ -6,6 +6,7 @@ import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
+import { providerHealthPath } from "../config-path.ts"
 import { historyFileNames } from "../history/history-files.ts"
 import { harnessCommand } from "./harness-command.ts"
 import type { InitHarness } from "./index.ts"
@@ -101,6 +102,7 @@ export class RemovePlatform extends Context.Service<RemovePlatform, {
 
       deleteConfig: Effect.fn("RemovePlatform.deleteConfig")(function*(configPath: string) {
         yield* fs.remove(configPath, { force: true })
+        yield* fs.remove(providerHealthPath(configPath), { force: true })
         yield* removeEmptyDirectory(paths.dirname(configPath))
       }, Effect.mapError(() => new RemoveError({ message: "Jevvy was uninstalled, but its settings could not be deleted." }))),
 

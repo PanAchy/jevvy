@@ -77,6 +77,7 @@ describe("removing Jevvy", () => {
     const metrics = paths.join(directory, "metrics")
     yield* fs.makeDirectory(metrics, { recursive: true })
     yield* fs.writeFileString(configPath, "{}")
+    yield* fs.writeFileString(paths.join(directory, "jevvy-provider-health.json"), "{}")
     yield* fs.writeFileString(paths.join(metrics, "history.sqlite"), "")
     yield* fs.writeFileString(paths.join(metrics, "mine.txt"), "keep")
     const platform = yield* RemovePlatform

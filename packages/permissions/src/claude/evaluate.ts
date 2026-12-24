@@ -1,15 +1,6 @@
 import { Effect, Option, Schema } from "effect"
 import type { PermissionReview, PermissionReviewer } from "../engine.ts"
 
-const PermissionMode = Schema.Literals([
-  "default",
-  "plan",
-  "acceptEdits",
-  "auto",
-  "dontAsk",
-  "bypassPermissions",
-])
-
 const BashInput = Schema.Struct({
   command: Schema.NonEmptyString,
   description: Schema.optionalKey(Schema.String),
@@ -18,13 +9,9 @@ const BashInput = Schema.Struct({
   dangerouslyDisableSandbox: Schema.optionalKey(Schema.Boolean),
 })
 
+// Only the fields Jevvy uses. Requiring others would turn it off silently when Claude Code changes one.
 const ClaudePermissionRequest = Schema.Struct({
-  session_id: Schema.String,
-  prompt_id: Schema.String,
-  transcript_path: Schema.String,
   cwd: Schema.String,
-  scratchpad_dir: Schema.optionalKey(Schema.String),
-  permission_mode: PermissionMode,
   hook_event_name: Schema.Literals(["PermissionRequest"]),
   tool_name: Schema.Literals(["Bash"]),
   tool_input: BashInput,
@@ -32,16 +19,7 @@ const ClaudePermissionRequest = Schema.Struct({
 })
 
 const ClaudeSessionStart = Schema.Struct({
-  session_id: Schema.String,
-  prompt_id: Schema.optionalKey(Schema.String),
-  transcript_path: Schema.String,
-  cwd: Schema.String,
-  scratchpad_dir: Schema.optionalKey(Schema.String),
   hook_event_name: Schema.Literals(["SessionStart"]),
-  source: Schema.Literals(["startup", "resume", "clear", "compact", "fork"]),
-  model: Schema.optionalKey(Schema.String),
-  agent_type: Schema.optionalKey(Schema.String),
-  session_title: Schema.optionalKey(Schema.String),
 })
 
 const ClaudeHookEventJson = Schema.fromJsonString(Schema.Union([

@@ -11,6 +11,7 @@ import {
 } from "../providers.ts"
 import type { BuiltInProvider } from "../providers.ts"
 import { inspectAskEligibility } from "./ask-rules.ts"
+import { createProviderHealthStore } from "./provider-health-store.ts"
 import { decodeClaudeHookEvent, permissionReviewOutput, sessionStartOutput } from "./evaluate.ts"
 import type { HistoryObserver } from "../history.ts"
 import { observeReview } from "../history.ts"
@@ -22,6 +23,9 @@ import { defaultApprovalQuestions } from "../questions.ts"
 import type { ApprovalQuestions } from "../questions.ts"
 import { reviewNote } from "../review-note.ts"
 import type { ReviewOutcome } from "../review-note.ts"
+
+/** Claude Code stops the hook after 10 seconds. Ending sooner lets Jevvy record that the provider did not answer. */
+const MAX_REVIEW_MS = 8000
 
 export type ClaudeReviewerSetup =
   | { readonly kind: "ready"; readonly reviewer: PermissionReviewer }
@@ -120,7 +124,9 @@ export const acquireClaudeReviewer = Effect.fn("ClaudeCode.acquireReviewer")(fun
 
   const reviewer = yield* createPermissionReviewer(connected.selected.client, {
     questions: config.kind === "custom-policy" ? config.questions : undefined,
-    timeoutMs: config.timeoutMs,
+    timeoutMs: Math.min(config.timeoutMs, MAX_REVIEW_MS),
+    provider: connected.selected.provider,
+    healthStore: yield* createProviderHealthStore(configuration.configPath, config.selection),
   })
 
   return { kind: "ready", reviewer } as const

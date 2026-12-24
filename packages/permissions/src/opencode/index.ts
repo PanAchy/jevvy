@@ -128,6 +128,7 @@ export default Plugin.define({
       const reviewer = yield* createPermissionReviewer(selected.client, {
         questions,
         timeoutMs: config.timeoutMs,
+        provider: selected.provider,
       }).pipe(Effect.orDie)
 
       let historyProblem: string | undefined

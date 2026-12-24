@@ -1,11 +1,13 @@
-import { Cache, Clock, Duration, Effect, Exit, Ref, Schema } from "effect"
+import { Cache, Clock, Duration, Effect, Exit, Schema } from "effect"
 import {
   isJevProviderError,
   JevProviderFailure as JevProviderFailureSchema,
   NoulAnswer,
   providerFailureOf,
 } from "./core.ts"
-import type { JevClient, JevProviderFailure, JevResult } from "./core.ts"
+import type { JevClient, JevProvider, JevProviderFailure, JevResult } from "./core.ts"
+import { currentPause, memoryHealthStore, recordAnswer, recordFailure } from "./provider-health.ts"
+import type { ProviderHealthStore } from "./provider-health.ts"
 import { ApprovalQuestions, defaultApprovalQuestions, toNoulQuestions } from "./questions.ts"
 
 export type PermissionEffect = "allow" | "ask"
@@ -42,27 +44,9 @@ export interface PermissionReviewerOptions {
   readonly questions?: ApprovalQuestions
   readonly timeoutMs?: number
   readonly cacheCapacity?: number
-}
-
-interface ProviderCooldown {
-  readonly failure: JevProviderFailure
-  readonly untilMs: number
-}
-
-const RATE_LIMIT_COOLDOWN_MS = 60_000
-
-const EXHAUSTED_COOLDOWN_MS = 5 * 60_000
-
-const cooldownMs = (failure: JevProviderFailure): number | undefined => {
-  if (failure.retryAfterMs !== undefined) return failure.retryAfterMs
-
-  if (failure.kind === "rate-limited") return RATE_LIMIT_COOLDOWN_MS
-
-  if (failure.kind === "credits-exhausted" || failure.kind === "quota-exhausted") {
-    return EXHAUSTED_COOLDOWN_MS
-  }
-
-  return undefined
+  /** Names the provider when it does not answer in time. */
+  readonly provider?: JevProvider
+  readonly healthStore?: ProviderHealthStore
 }
 
 class JudgmentUnavailable extends Schema.TaggedError<JudgmentUnavailable, { readonly brand: unique symbol }>()("JudgmentUnavailable", {
@@ -145,34 +129,16 @@ export const createPermissionReviewer = Effect.fn("PermissionReviewer.create")(f
     return yield* new ReviewerConfigurationError({ message: "cacheCapacity must be a positive integer" })
   }
 
-  const providerCooldown = yield* Ref.make<ProviderCooldown | undefined>(undefined)
+  const health = options.healthStore ?? (yield* memoryHealthStore)
   const noulQuestions = toNoulQuestions(questions)
 
-  const activeProviderFailure = Effect.fn("PermissionReviewer.activeProviderFailure")(function*() {
-    const now = yield* Clock.currentTimeMillis
-
-    return yield* Ref.modify(
-      providerCooldown,
-      (current): readonly [JevProviderFailure | undefined, ProviderCooldown | undefined] => {
-        if (current === undefined || current.untilMs <= now) return [undefined, undefined]
-
-        return [current.failure, current]
-      },
-    )
-  })
-
-  const recordProviderCooldown = Effect.fn("PermissionReviewer.recordProviderCooldown")(function*(
-    failure: JevProviderFailure,
-  ) {
-    const duration = cooldownMs(failure)
-
-    if (duration === undefined) return
-
-    const now = yield* Clock.currentTimeMillis
-    const next = { failure, untilMs: now + duration }
-
-    yield* Ref.update(providerCooldown, (current) =>
-      current === undefined || current.untilMs < next.untilMs ? next : current)
+  const timedOut = () => new JudgmentUnavailable({
+    message: `no answer within ${timeoutMs} ms`,
+    failure: options.provider === undefined ? undefined : {
+      provider: options.provider,
+      kind: "unavailable",
+      message: `${options.provider} did not answer within ${timeoutMs} ms`,
+    },
   })
 
   const judgeResource = Effect.fn("PermissionReviewer.judgeResource")(function*(key: string) {
@@ -181,22 +147,20 @@ export const createPermissionReviewer = Effect.fn("PermissionReviewer.create")(f
     const payload = key.slice(separator + 1)
     const action = payload.slice(0, actionLength)
     const resource = payload.slice(actionLength)
-    const disabled = yield* activeProviderFailure()
+    const startedMs = yield* Clock.currentTimeMillis
+    const paused = yield* currentPause(health)
 
-    if (disabled !== undefined) {
-      return yield* new JudgmentUnavailable({ message: disabled.message, failure: disabled })
-    }
+    if (paused !== undefined) return yield* new JudgmentUnavailable({ message: paused.message, failure: paused })
 
     return yield* client.evaluate({ state: { action, resource }, questions: noulQuestions }).pipe(
-      Effect.timeout(timeoutMs),
+      Effect.timeoutOrElse({ duration: timeoutMs, orElse: timedOut }),
       Effect.flatMap((result) => Effect.try({
         try: () => judgeResult(resource, result, questions),
         catch: (cause) => unavailable(cause instanceof Error ? cause : new Error(String(cause))),
       })),
       Effect.mapError(unavailable),
-      Effect.tapError((error) => error.failure === undefined
-        ? Effect.undefined
-        : recordProviderCooldown(error.failure)),
+      Effect.tap(() => recordAnswer(health, startedMs)),
+      Effect.tapError((error) => error.failure === undefined ? Effect.void : recordFailure(health, error.failure, startedMs)),
     )
   })
 
@@ -208,12 +172,6 @@ export const createPermissionReviewer = Effect.fn("PermissionReviewer.create")(f
   return {
     review: Effect.fn("PermissionReviewer.review")(function*(request) {
       if (request.resources.length === 0) return { effect: "ask", reason: "empty", judgments: [] }
-
-      const disabled = yield* activeProviderFailure()
-
-      if (disabled !== undefined) {
-        return { effect: "ask", reason: "unavailable", judgments: [], failure: disabled }
-      }
 
       const judgments: ResourceJudgment[] = []
 
