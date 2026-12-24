@@ -1,5 +1,6 @@
 import { Plugin } from "@opencode/plugin/effect"
 import * as Effect from "effect/Effect"
+import * as Cause from "effect/Cause"
 import * as Equal from "effect/Equal"
 import * as Exit from "effect/Exit"
 import * as Layer from "effect/Layer"
@@ -12,9 +13,11 @@ import { globalJevvyConfigPath, loadJevvyConfig } from "../config.ts"
 import type { JevvyConfig } from "../config.ts"
 import { createPermissionReviewer } from "../engine.ts"
 import { createConfiguredProvider, shippedPolicyProvenance } from "../providers.ts"
+import type { ProviderSelection } from "../providers.ts"
 import { apiKeyFromCredential, withOpenCodeCredential } from "./credential.ts"
 import { createEvaluate } from "./evaluate.ts"
 import type { EvaluationEvent } from "./evaluate.ts"
+import type { HistoryObserver } from "../history.ts"
 import { createHistoryObserver } from "../history/observer.ts"
 import { historyWorkersLayer } from "../history/history-transport.ts"
 import { captureShellInvocation, commandFor, withShellCall } from "./command-capture.ts"
@@ -40,12 +43,15 @@ class PluginSetupError extends Schema.TaggedError<PluginSetupError, { readonly b
 
 /** Everything built from one version of the configuration. */
 interface ActiveReview {
-  readonly scope: Scope.Closeable
+  readonly selection?: ProviderSelection
   readonly evaluate: (event: EvaluationEvent) => Effect.Effect<void>
   readonly reviewAskPatterns: readonly string[]
   readonly setupProblem?: string
-  readonly historyProblem?: string
 }
+
+type ConfiguredJevvy = Exclude<JevvyConfig, { readonly kind: "invalid" | "unconfigured" }>
+
+const LOOKUP_TIMEOUT = "2 seconds"
 
 export default Plugin.define({
   id: "jevvy.permissions",
@@ -56,6 +62,8 @@ export default Plugin.define({
     const loading = yield* Semaphore.make(1)
     let loaded: JevvyConfig | undefined
     let active: ActiveReview | undefined
+    let history: { readonly scope: Scope.Closeable; readonly observer: HistoryObserver | undefined } | undefined
+    let historyProblem: string | undefined
 
     const inspectWith = (reviewAskPatterns: readonly string[]) => (event: EvaluationEvent) => Effect.gen(function*() {
       const command = yield* commandFor(event)
@@ -78,50 +86,82 @@ export default Plugin.define({
       }
     }).pipe(Effect.orElseSucceed(() => undefined))
 
-    const connect = Effect.fn("JevvyPlugin.connect")(function*(config: JevvyConfig) {
-      if (config.kind === "invalid") {
-        return yield* new PluginSetupError({ message: invalidConfigurationMessage(configPath, config.message) })
-      }
+    /** The selection with its current OpenCode key, or undefined when OpenCode could not say. */
+    const withCurrentKey = Effect.fn("JevvyPlugin.withCurrentKey")(function*(selection: ProviderSelection) {
+      if (selection.provider === "laya" || selection.provider === "custom" || selection.provider === "openai" || selection.provider === "microsoft" || selection.provider === "cloudflare") return selection
 
-      if (config.kind === "unconfigured") {
-        return yield* new PluginSetupError({ message: missingConfigurationMessage(configPath) })
-      }
+      return yield* withOpenCodeCredential(selection, (integrationID) => Effect.gen(function*() {
+        const connection = yield* ctx.integration.connection.active(integrationID)
 
-      const selection = config.selection
+        if (connection === undefined) return undefined
 
-      const resolved = selection.provider === "laya" || selection.provider === "custom" || selection.provider === "openai" || selection.provider === "microsoft" || selection.provider === "cloudflare"
-        ? selection
-        : yield* withOpenCodeCredential(selection, (integrationID) => Effect.gen(function*() {
-          const connection = yield* ctx.integration.connection.active(integrationID)
+        if (connection.type === "credential" && connection.method === "oauth") return undefined
 
-          if (connection === undefined) return undefined
+        const credential = yield* ctx.integration.connection.resolve(connection)
 
-          if (connection.type === "credential" && connection.method === "oauth") return undefined
+        return apiKeyFromCredential(credential)
+      })).pipe(
+        Effect.catchCauseIf((cause) => !Cause.hasInterrupts(cause), () => Effect.undefined),
+        Effect.timeoutOrElse({ duration: LOOKUP_TIMEOUT, orElse: () => Effect.undefined }),
+      )
+    })
 
-          const credential = yield* ctx.integration.connection.resolve(connection)
+    const connect = Effect.fn("JevvyPlugin.connect")(function*(selection: ProviderSelection) {
+      const selected = createConfiguredProvider(selection)
 
-          return apiKeyFromCredential(credential)
-        }))
+      if (selected !== undefined) return selected
 
-      const selected = createConfiguredProvider(resolved)
-
-      if (selected !== undefined) return { config, selected }
-
-      if (resolved.provider === "custom") {
+      if (selection.provider === "custom") {
         return yield* new PluginSetupError({ message: "Jevvy could not construct the configured custom provider" })
       }
 
-      if ("opencodeCredential" in resolved && resolved.opencodeCredential !== undefined) {
+      if ("opencodeCredential" in selection && selection.opencodeCredential !== undefined) {
         return yield* new PluginSetupError({
-          message: missingOpenCodeCredentialMessage(resolved.provider, resolved.opencodeCredential, configPath),
+          message: missingOpenCodeCredentialMessage(selection.provider, selection.opencodeCredential, configPath),
         })
       }
 
-      return yield* new PluginSetupError({ message: missingCredentialMessage(resolved.provider, configPath) })
+      return yield* new PluginSetupError({ message: missingCredentialMessage(selection.provider, configPath) })
     })
 
-    const build = Effect.fn("JevvyPlugin.build")(function*(current: JevvyConfig, scope: Scope.Closeable) {
-      const { config, selected } = yield* connect(current)
+    /** Kept while the rest of the configuration changes, so reviews under way are still recorded. */
+    const historyFor = Effect.fn("JevvyPlugin.historyFor")(function*(enabled: boolean) {
+      if (enabled && history !== undefined) return history.observer
+
+      if (!enabled) {
+        const previous = history
+        history = undefined
+        historyProblem = undefined
+
+        if (previous !== undefined) yield* Scope.close(previous.scope, Exit.void).pipe(Effect.forkIn(pluginScope))
+
+        return undefined
+      }
+
+      const scope = yield* Scope.fork(pluginScope)
+
+      const observer = yield* createHistoryObserver({
+        enabled,
+        lifetime: "host",
+        configPath,
+        report: (message) => {
+          if (history !== undefined && history.scope !== scope) return
+
+          if (message === historyProblem) return
+
+          historyProblem = message
+
+          if (message !== undefined) console.warn(message)
+        },
+      }).pipe(Effect.provide(historyWorkersLayer), Scope.provide(scope))
+
+      history = { scope, observer }
+
+      return observer
+    })
+
+    const build = Effect.fn("JevvyPlugin.build")(function*(config: ConfiguredJevvy, selection: ProviderSelection) {
+      const selected = yield* connect(selection)
       const questions = config.kind === "custom-policy" ? config.questions : undefined
       const reviewAskPatterns = config.reviewAskPatterns.opencode
 
@@ -131,20 +171,7 @@ export default Plugin.define({
         provider: selected.provider,
       }).pipe(Effect.orDie)
 
-      let historyProblem: string | undefined
-
-      const history = yield* createHistoryObserver({
-        enabled: config.historyEnabled,
-        lifetime: "host",
-        configPath,
-        report: (message) => {
-          if (message === historyProblem) return
-
-          historyProblem = message
-
-          if (message !== undefined) console.warn(message)
-        },
-      }).pipe(Effect.provide(historyWorkersLayer), Scope.provide(scope))
+      const observer = yield* historyFor(config.historyEnabled)
 
       console.info("[jevvy] loaded", {
         provider: selected.provider,
@@ -154,11 +181,10 @@ export default Plugin.define({
       })
 
       const review: ActiveReview = {
-        scope,
+        selection,
         reviewAskPatterns,
-        get historyProblem() { return historyProblem },
         evaluate: createEvaluate(reviewer, {
-          history: history === undefined ? undefined : { observer: history, provider: selected.provider },
+          history: observer === undefined ? undefined : { observer, provider: selected.provider },
           control,
           note: config.transcriptNotes ? createTranscriptNote(ctx.session, questions ?? defaultApprovalQuestions) : undefined,
           inspect: inspectWith(reviewAskPatterns),
@@ -177,37 +203,49 @@ export default Plugin.define({
       return review
     })
 
-    /** Follows the configuration file, so a change made while OpenCode runs applies to the next review. */
+    /** Follows the configuration file and OpenCode's key, so a change to either applies to the next review. */
     const currentReview = Effect.fn("JevvyPlugin.currentReview")(function*() {
       const config = yield* loadJevvyConfig(configPath).pipe(Effect.provide(NodeFileSystem.layer))
+      const usable = config.kind === "invalid" || config.kind === "unconfigured" ? undefined : config
+      // Looked up outside the lock, so a slow answer does not make other commands wait in line.
+      const selection = usable === undefined ? undefined : yield* withCurrentKey(usable.selection)
 
-      // A setup problem can also clear without a file change, such as when an OpenCode integration connects.
-      if (active !== undefined && active.setupProblem === undefined && Equal.equals(config, loaded)) return active
+      return yield* Effect.gen(function*() {
+        if (active !== undefined && Equal.equals(config, loaded)) {
+          const unknownKey = usable !== undefined && selection === undefined
 
-      const previous = active
-      const scope = yield* Scope.fork(pluginScope)
+          if (active.setupProblem === undefined && (unknownKey || Equal.equals(selection, active.selection))) return active
+        }
 
-      const next = yield* build(config, scope).pipe(
-        Effect.catchTag("PluginSetupError", ({ message }) => Effect.sync((): ActiveReview => {
-          if (message !== previous?.setupProblem) console.warn(message)
+        const previous = active
 
-          return { scope, reviewAskPatterns: [], evaluate: () => Effect.void, setupProblem: message }
-        })),
-      )
+        const next = yield* (config.kind === "invalid"
+          ? new PluginSetupError({ message: invalidConfigurationMessage(configPath, config.message) })
+          : config.kind === "unconfigured"
+            ? new PluginSetupError({ message: missingConfigurationMessage(configPath) })
+            : build(config, selection ?? config.selection)).pipe(
+          Effect.catchTag("PluginSetupError", ({ message }) => Effect.sync((): ActiveReview => {
+            if (message !== previous?.setupProblem) console.warn(message)
 
-      loaded = config
-      active = next
+            return { reviewAskPatterns: [], evaluate: () => Effect.void, setupProblem: message }
+          })),
+        )
 
-      if (previous !== undefined) yield* Scope.close(previous.scope, Exit.void).pipe(Effect.forkIn(pluginScope))
+        loaded = config
+        active = next
 
-      return next
-    }, Effect.uninterruptible, loading.withPermits(1))
+        return next
+      }).pipe(Effect.uninterruptible, loading.withPermits(1))
+    })
 
     const idleReason = (reviewAskPatterns: readonly string[]) => Effect.suspend(() => ctx.agent.list({ location: { directory: ctx.location.directory } })).pipe(
       Effect.map((agents) => {
         const build = agents.data.find((agent) => agent.id === "build")
 
-        return build === undefined ? undefined : idleMessage(shellReviewMode(build.permissions, reviewAskPatterns))
+        // Another agent may still ask, and its commands reach Jevvy.
+        if (build === undefined || agents.data.some((agent) => shellReviewMode(agent.permissions, reviewAskPatterns) === "reviewed")) return undefined
+
+        return idleMessage(shellReviewMode(build.permissions, reviewAskPatterns))
       }),
       Effect.orElseSucceed(() => undefined),
     )
@@ -226,7 +264,7 @@ export default Plugin.define({
 
       if (idle !== undefined) return { enabled: true, idle }
 
-      return review.historyProblem === undefined ? state : { enabled: true, warning: review.historyProblem }
+      return historyProblem === undefined ? state : { enabled: true, warning: historyProblem }
     })
 
     const toggle = Effect.fn("JevvyPlugin.toggle")(function*(): Effect.fn.Return<{ readonly changed: boolean; readonly status: ReviewStatus }, ReviewControlError> {
@@ -265,7 +303,12 @@ export default Plugin.define({
     yield* ctx.shell.hook("create.before", captureShellInvocation)
 
     yield* ctx.permission.hook("evaluate", (event) => event.effect === "ask" && event.action === "shell"
-      ? Effect.flatMap(currentReview(), (review) => review.evaluate(event))
+      ? Effect.flatMap(currentReview(), (review) => review.evaluate(event)).pipe(
+        // An unexpected failure here must leave the request to OpenCode, not break the shell command.
+        Effect.catchCauseIf((cause) => !Cause.hasInterrupts(cause), () => Effect.sync(() => {
+          console.warn("[jevvy] review failed unexpectedly, OpenCode permissions are unchanged")
+        })),
+      )
       : Effect.void)
 
     yield* currentReview()

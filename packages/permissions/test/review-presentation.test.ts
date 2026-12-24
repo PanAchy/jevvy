@@ -170,20 +170,42 @@ describe("native review presentation", () => {
     expect(display.reports).toEqual(["Configure a provider"])
     yield* display.presentation.toggle
     yield* display.presentation.refresh
-    expect(display.reports).toEqual(["Configure a provider"])
+    expect(display.reports).toEqual(["Configure a provider", "Configure a provider"])
     status = { enabled: true }
     yield* display.presentation.refresh
     status = { problem: "Configure a provider" }
     yield* display.presentation.refresh
-    expect(display.reports).toEqual(["Configure a provider", "Configure a provider"])
+    expect(display.reports).toEqual(["Configure a provider", "Configure a provider", "Configure a provider"])
     expect(display.frames.at(-1)?.enabled).toBeUndefined()
   }))
 
-  it.effect("keeps toggles usable after an unavailable configuration read", () => Effect.gen(function*() {
-    const display = yield* makeDisplay(Effect.fail(new ReviewPresentationError({ message: "Fix configuration" })), Effect.succeed({ enabled: false }))
+  it.effect("never changes the setting from a neutral indicator, even when setup was just fixed", () => Effect.gen(function*() {
+    let status: ReviewStatus = { enabled: true, problem: "Configure a provider" }
+    let toggles = 0
+
+    const display = yield* makeDisplay(Effect.sync(() => status), Effect.sync(() => {
+      toggles++
+
+      return { enabled: false }
+    }))
+
     yield* display.presentation.refresh
+    status = { enabled: true }
+    expect(yield* display.presentation.toggle).toEqual({ enabled: true })
+    expect(toggles).toBe(0)
     yield* display.presentation.toggle
+    expect(toggles).toBe(1)
     expect(display.frames.at(-1)?.enabled).toBe(false)
-    expect(display.reports).toEqual(["Fix configuration"])
+  }))
+
+  it.effect("becomes neutral and recovers when an answer never arrives", () => Effect.gen(function*() {
+    let reads = 0
+    const display = yield* makeDisplay(Effect.suspend(() => ++reads === 2 ? Effect.never : Effect.succeed({ enabled: true })), Effect.succeed({ enabled: false }))
+    yield* display.presentation.refresh
+    expect(display.frames.at(-1)?.enabled).toBe(true)
+    yield* TestClock.adjust("11 seconds")
+    expect(display.reports).toEqual(["Jevvy did not answer in time."])
+    yield* TestClock.adjust("5 seconds")
+    expect(display.frames.at(-1)?.enabled).toBe(true)
   }))
 })
