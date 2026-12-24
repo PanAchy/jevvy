@@ -40,7 +40,6 @@ import {
 
 class PluginSetupError extends Schema.TaggedError<PluginSetupError, { readonly brand: unique symbol }>()("PluginSetupError", { message: Schema.String }) {}
 
-/** Everything built from one version of the configuration. */
 interface ActiveReview {
   readonly selection?: ProviderSelection
   readonly evaluate: (event: EvaluationEvent) => Effect.Effect<void>
@@ -85,7 +84,6 @@ export default Plugin.define({
       }
     }).pipe(Effect.orElseSucceed(() => undefined))
 
-    /** The selection with its current OpenCode key, or undefined when OpenCode could not say. */
     const withCurrentKey = Effect.fn("JevvyPlugin.withCurrentKey")(function*(selection: ProviderSelection) {
       if (selection.provider === "laya" || selection.provider === "custom" || selection.provider === "openai" || selection.provider === "microsoft" || selection.provider === "cloudflare") return selection
 
@@ -123,7 +121,6 @@ export default Plugin.define({
       return yield* new PluginSetupError({ message: missingCredentialMessage(selection.provider, configPath) })
     })
 
-    /** Kept while the rest of the configuration changes, so reviews under way are still recorded. */
     const historyFor = Effect.fn("JevvyPlugin.historyFor")(function*(enabled: boolean) {
       if (enabled && history !== undefined) return history.observer
 
@@ -201,11 +198,9 @@ export default Plugin.define({
       return review
     })
 
-    /** Follows the configuration file and OpenCode's key, so a change to either applies to the next review. */
     const currentReview = Effect.fn("JevvyPlugin.currentReview")(function*() {
       const config = yield* loadJevvyConfig(configPath).pipe(Effect.provide(NodeFileSystem.layer))
       const usable = config.kind === "invalid" || config.kind === "unconfigured" ? undefined : config
-      // Looked up outside the lock, so a slow answer does not make other commands wait in line.
       const selection = usable === undefined ? undefined : yield* withCurrentKey(usable.selection)
 
       return yield* Effect.gen(function*() {
@@ -240,7 +235,6 @@ export default Plugin.define({
       Effect.map((agents) => {
         const build = agents.data.find((agent) => agent.id === "build")
 
-        // Another agent may still ask, and its commands reach Jevvy.
         if (build === undefined || agents.data.some((agent) => shellReviewMode(agent.permissions, reviewAskPatterns) === "reviewed")) return undefined
 
         return idleMessage(shellReviewMode(build.permissions, reviewAskPatterns))
@@ -268,7 +262,6 @@ export default Plugin.define({
     const toggle = Effect.fn("JevvyPlugin.toggle")(function*(): Effect.fn.Return<{ readonly changed: boolean; readonly status: ReviewStatus }, ReviewControlError> {
       const before = yield* status()
 
-      // Turning off a review that cannot run would hide the reason, so explain it instead.
       if (inactiveReason(before) !== undefined) return { changed: false, status: before }
 
       const state = yield* control.change("opencode")
@@ -302,7 +295,6 @@ export default Plugin.define({
 
     yield* ctx.permission.hook("evaluate", (event) => event.effect === "ask" && event.action === "shell"
       ? Effect.flatMap(currentReview(), (review) => review.evaluate(event)).pipe(
-        // An unexpected failure here must leave the request to OpenCode, not break the shell command.
         Effect.catchCauseIf((cause) => !Cause.hasInterrupts(cause), () => Effect.sync(() => {
           console.warn("[jevvy] review failed unexpectedly, OpenCode permissions are unchanged")
         })),

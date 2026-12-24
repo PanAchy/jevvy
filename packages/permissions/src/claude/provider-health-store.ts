@@ -11,16 +11,11 @@ import type { ProviderSelection } from "../providers.ts"
 
 const StoredHealth = Schema.fromJsonString(Schema.Struct({ connection: Schema.String, health: ProviderHealth }))
 
-/** Changes with the provider, its settings, or its key, and reveals none of them. */
 const connectionOf = (selection: ProviderSelection): string => createHash("sha256")
   .update(JSON.stringify({ ...selection, apiKey: selection.apiKey === undefined ? undefined : Redacted.value(selection.apiKey) }))
   .digest("hex")
   .slice(0, 16)
 
-/**
- * Each Claude Code review is a new process, so a pause must live in a file. Every failure here is ignored: the only
- * effect is one more provider request.
- */
 export const createProviderHealthStore = Effect.fn("ProviderHealthStore.create")(function*(configPath: string, selection: ProviderSelection) {
   const fs = yield* FileSystem.FileSystem
   const paths = yield* Path.Path
@@ -41,7 +36,6 @@ export const createProviderHealthStore = Effect.fn("ProviderHealthStore.create")
 
   return {
     read,
-    // Reads again, since another review may have saved a pause while this one waited.
     update: (change) => Effect.gen(function*() {
       const current = yield* read
       const next = change(current)

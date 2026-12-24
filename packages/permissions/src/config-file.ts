@@ -7,7 +7,6 @@ export class ConfigFileError extends Schema.TaggedError<ConfigFileError, { reado
 
 const UNFINISHED_WRITE = ".jevvy-write-"
 
-/** Removes what a killed process left behind, since it can hold an API key. Call it only while holding the lease. */
 export const removeUnfinishedWrites = Effect.fn("ConfigFile.removeUnfinishedWrites")(function*(directory: string) {
   const fs = yield* FileSystem.FileSystem
   const paths = yield* Path.Path
@@ -17,7 +16,6 @@ export const removeUnfinishedWrites = Effect.fn("ConfigFile.removeUnfinishedWrit
     fs.remove(paths.join(directory, name), { recursive: true, force: true }), { discard: true })
 }, (effect) => Effect.ignore(effect))
 
-/** The file a link leads to, even when that file does not exist yet. */
 export const linkTarget = Effect.fn("ConfigFile.linkTarget")(function*(path: string) {
   const fs = yield* FileSystem.FileSystem
   const paths = yield* Path.Path
@@ -45,7 +43,6 @@ export const createConfigFile = Effect.fn("ConfigFile.create")(function*(path: s
     edit: (raw: string | undefined) => Effect.Effect<{ readonly content: string; readonly value: A }, E, R>,
   ) {
     return yield* Effect.scoped(Effect.gen(function*() {
-      // A dotfile manager may link the configuration. Replacing the link would silently disconnect it.
       const target = yield* linkTarget(path)
       const directory = paths.dirname(target)
 
@@ -53,7 +50,6 @@ export const createConfigFile = Effect.fn("ConfigFile.create")(function*(path: s
         Effect.mapError(() => new ConfigFileError({ operation: "write" })),
       )
 
-      // Replacing a file needs only a writable folder, so a read-only file must be refused here.
       yield* fs.access(target, { writable: true }).pipe(
         Effect.catchReason("PlatformError", "NotFound", () => Effect.void),
         Effect.mapError(() => new ConfigFileError({ operation: "write" })),

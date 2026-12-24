@@ -117,11 +117,9 @@ const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1({
   checkHook: () => "",
 })
 
-/** Names what is wrong but never the value, because the file can hold API keys. */
 const issueReason = (message: string | undefined): string =>
   Object.values(knownReasons).find((reason) => reason === message) ?? "has an invalid value"
 
-/** A setting that keeps Jevvy from using its configuration. */
 export interface ConfigProblem {
   readonly path: readonly string[]
   readonly message: string

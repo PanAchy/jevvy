@@ -19,7 +19,6 @@ export interface ReviewPresentationHost {
 
 export class ReviewPresentation extends Context.Service<ReviewPresentation, {
   readonly refresh: Effect.Effect<void>
-  /** The resulting status, or undefined after disposal. */
   readonly toggle: Effect.Effect<ReviewStatus | undefined>
 }>()("@jevvy/permissions/review-presentation/ReviewPresentation") {
   static readonly layer = (host: ReviewPresentationHost) => Layer.effect(ReviewPresentation, Effect.gen(function*() {
@@ -37,14 +36,12 @@ export class ReviewPresentation extends Context.Service<ReviewPresentation, {
       if (problem !== undefined) host.report(problem)
     }
 
-    // Runs on its own, so neither disposal nor the time limit can stop a change halfway.
     const persistedToggle = Effect.forkDetach(host.toggle).pipe(Effect.flatMap(Fiber.join))
 
     const operate = Effect.fn("ReviewPresentation.operate")(function*(operation: "read" | "explain" | "toggle") {
       if (disposed) return undefined
 
       const state = yield* (operation === "toggle" ? persistedToggle : host.read).pipe(
-        // One lost answer would otherwise keep an outdated state on screen for good.
         Effect.timeoutOrElse({ duration: ANSWER_TIMEOUT, orElse: () => new ReviewPresentationError({ message: "Jevvy did not answer in time." }) }),
         Effect.match({
           onSuccess: (status) => status,
@@ -57,7 +54,6 @@ export class ReviewPresentation extends Context.Service<ReviewPresentation, {
       shown = inactive === undefined ? state.enabled : undefined
       yield* indicator.update(shown)
 
-      // Asking always gets an answer, even one that was shown before.
       if (operation !== "read") {
         const answer = inactive ?? state.warning
 
@@ -80,7 +76,7 @@ export class ReviewPresentation extends Context.Service<ReviewPresentation, {
       disposed = true
     }))
 
-    return ReviewPresentation.of({ refresh: refresh(), // Pressing a neutral indicator asks why, so it must not turn off a review that works by now.
+    return ReviewPresentation.of({ refresh: refresh(),
       toggle: Effect.suspend(() => operate(shown === undefined ? "explain" : "toggle")) })
   }))
 }

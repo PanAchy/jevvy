@@ -41,7 +41,6 @@ module.exports = plugin.defineWindow((ctx) => {
         reported = message;
     }
 
-    // Blinks twice, so a change made elsewhere is noticed.
     async function pulse() {
         const current = ++blink;
 
@@ -74,19 +73,16 @@ module.exports = plugin.defineWindow((ctx) => {
         if (target === null) return undefined;
         const current = ++request;
 
-        // One lost answer would otherwise keep an outdated state on screen for good.
         const response = await Promise.race([
             Server.RpcAsync(RPC, method, undefined, target),
             task.wait(ANSWER_SECONDS).then(() => ({ ok: false })),
         ]);
 
-        // Another session or a newer request took over while this one waited.
         if (current !== request) return undefined;
 
         const output = response.ok && response.json ? response.json.output : undefined;
         show(output ? describe(output) : UNKNOWN);
 
-        // Asking always gets an answer, even one that was shown before.
         const answer = asked ? output?.problem ?? output?.idle ?? output?.warning : undefined;
 
         if (answer !== undefined) reported = undefined;
@@ -113,7 +109,6 @@ module.exports = plugin.defineWindow((ctx) => {
         }
     }
 
-    // Waits for the answer under way, since replacing it each time would never show one from a slow server.
     function refresh() {
         if (reading !== 0) outdated = true;
         else if (toggling === null && target !== null) task.spawn(read);
@@ -126,7 +121,6 @@ module.exports = plugin.defineWindow((ctx) => {
         reading = 0;
 
         try {
-            // Pressing a neutral indicator asks why, so it must not turn off a review that works by now.
             const response = await call(status.enabled === undefined ? "get" : "toggle", true);
 
             if (response !== undefined && !response.ok) {
@@ -151,7 +145,6 @@ module.exports = plugin.defineWindow((ctx) => {
         refresh();
     }
 
-    // Finds plugins that load late and configuration changes, which send no event.
     function poll() {
         refresh();
         task.delay(POLL_SECONDS, poll);

@@ -17,7 +17,6 @@ const OpenCodeConfig = Schema.Struct({ permissions: Schema.optionalKey(Schema.Ar
 
 const runOpenCode = (args: readonly string[]) => readHarness("opencode", args)
 
-/** OpenCode's global configuration directory. `None` means OpenCode could not say. */
 export const opencodeConfigDirectory = runOpenCode(["debug", "paths"]).pipe(
   Effect.map(Option.flatMap((output) => Option.fromUndefinedOr(output.match(/^config\s+(.+?)\s*$/m)?.[1]))),
 )
@@ -32,7 +31,6 @@ const readShellRules = Effect.fn("Init.readShellRules")(function*() {
   )
 })
 
-/** Asks OpenCode for its effective global rules. `undefined` means OpenCode could not say. */
 export const inspectShellReview = Effect.fn("Init.inspectShellReview")(function*(nominated: readonly string[]) {
   const rules = yield* readShellRules()
 
@@ -42,7 +40,6 @@ export const inspectShellReview = Effect.fn("Init.inspectShellReview")(function*
 const keptSpecificRules = (before: readonly Rule[], after: readonly Rule[]): boolean =>
   JSON.stringify(specificShellRules(after)) === JSON.stringify(specificShellRules(before))
 
-/** True when shell asks now reach Jevvy and every specific shell rule still applies. */
 export const addedOnlyShellAsk = (before: readonly Rule[], after: readonly Rule[]): boolean =>
   shellReviewMode(after, []) === "reviewed" && keptSpecificRules(before, after)
 
@@ -63,7 +60,6 @@ export const addShellAsk = (raw: string): string | undefined => {
   return applyEdits(raw, modify(raw, ["permissions", index], SHELL_ASK, { formattingOptions, isArrayInsertion: true }))
 }
 
-/** Offset of the comma between two offsets that hold only blanks, comments, and commas. */
 const findComma = (raw: string, from: number, to: number): number | undefined => {
   const scanner = createScanner(raw, true)
   scanner.setPosition(from)
@@ -96,14 +92,12 @@ const removeRule = (raw: string, index: number): string | undefined => {
     start--
   }
 
-  // Drops the line when nothing else is on it.
   const lineStart = updated.lastIndexOf("\n", start - 1) + 1
   const nextLine = updated.indexOf("\n", start) + 1
 
   return nextLine > 0 && lineStart > 0 && updated.slice(lineStart, nextLine).trim() === "" ? without(updated, lineStart, nextLine) : updated
 }
 
-/** Removes the rule `init` adds. `undefined` means the config does not contain it. */
 export const removeShellAsk = (raw: string): string | undefined => {
   const errors: ParseError[] = []
   const document = Schema.decodeUnknownOption(OpenCodeConfig)(parse(raw, errors, { allowTrailingComma: true }))
@@ -132,7 +126,6 @@ const globalConfigFile = Effect.fn("Init.opencodeConfigFile")(function*() {
   return undefined
 })
 
-/** Edits OpenCode's global config, and restores it unless OpenCode's effective rules changed as intended. */
 const editShellRules = Effect.fn("Init.editShellRules")(function*(
   edit: (raw: string) => string | undefined,
   intended: (before: readonly Rule[], after: readonly Rule[]) => boolean,
@@ -148,7 +141,6 @@ const editShellRules = Effect.fn("Init.editShellRules")(function*(
 
   if (updated === undefined) return false
 
-  // Leaves the file alone if someone else changed it meanwhile.
   const restore = fs.readFileString(file).pipe(
     Effect.flatMap((current) => current === updated ? fs.writeFileString(file, original) : Effect.void),
   )

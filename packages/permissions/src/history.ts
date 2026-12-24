@@ -122,7 +122,6 @@ export const StoredHistoryRow = Schema.Struct({
 
 export const decodeHistoryRow = Schema.decodeUnknownEffect(StoredHistoryRow, { onExcessProperty: "error" })
 
-/** Half of a surrogate pair cannot be stored as UTF-8, and the row would no longer match its recorded size. */
 const wellFormed = (text: string): string => text.replace(/\p{Surrogate}/gu, "\uFFFD")
 
 export const projectHistory = (input: HistoryObservation, id: string): HistoryEvent | undefined => {

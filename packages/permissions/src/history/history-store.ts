@@ -7,7 +7,6 @@ import type { HistoryEvent } from "../history.ts"
 import { prepareHistoryFolder, refreshHistoryMetadata } from "./history-files.ts"
 import { historySchema } from "./schema.ts"
 
-/** What `node:sqlite` and `bun:sqlite` have in common. */
 interface HistoryDatabase {
   readonly exec: (sql: string) => void
   readonly prepare: (sql: string) => {
@@ -97,7 +96,6 @@ const ensureSchema = (database: HistoryDatabase) => {
 }
 
 const insertEvents = (database: HistoryDatabase, events: readonly HistoryEvent[]) => {
-  // A batch is sent again when its answer was lost.
   const statement = database.prepare(`INSERT OR IGNORE INTO events
     (id, ts, effect, reason, command, model, latency_ms, detail_json, event_bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 
@@ -110,7 +108,6 @@ const insertEvents = (database: HistoryDatabase, events: readonly HistoryEvent[]
   }
 }
 
-/** Removes what was stored first. After a clock change, `ts` would remove new rows and keep old ones. */
 const pruneCapacity = (database: HistoryDatabase) => {
   const within = query(database, `SELECT COUNT(*) FROM events HAVING COUNT(*) <= ${HISTORY_ROWS} AND SUM(event_bytes) <= ${HISTORY_LOGICAL_BYTES}`)
 
@@ -127,7 +124,6 @@ const pruneCapacity = (database: HistoryDatabase) => {
 }
 
 const transaction = (database: HistoryDatabase, change: () => void) => {
-  // Taking the write lock first lets SQLite wait for other processes instead of failing at once.
   database.exec("BEGIN IMMEDIATE")
 
   try {
@@ -137,7 +133,6 @@ const transaction = (database: HistoryDatabase, change: () => void) => {
     try {
       database.exec("ROLLBACK")
     } catch {
-      // SQLite already rolled back.
     }
 
     throw error
@@ -173,7 +168,6 @@ const openDatabase = async (filename: string): Promise<HistoryDatabase> => {
   return new (await import("node:sqlite")).DatabaseSync(filename)
 }
 
-/** Stores one batch. It blocks its thread, for up to about `waitMs` while other processes are writing. */
 export const writeHistory = Effect.fn("ReviewHistory.write")(function*(configPath: string, events: readonly HistoryEvent[], waitMs: number) {
   yield* Effect.tryPromise({
     try: async () => {
@@ -189,7 +183,6 @@ export const writeHistory = Effect.fn("ReviewHistory.write")(function*(configPat
       try {
         refreshHistoryMetadata(root)
       } catch {
-        // The review is stored. The next write tries again.
       }
     },
     catch: storageError,

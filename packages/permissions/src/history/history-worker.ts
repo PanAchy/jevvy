@@ -22,6 +22,5 @@ const answer = Effect.fn("ReviewHistory.answer")(function*(message: unknown) {
 })
 
 parentPort?.on("message", (message: unknown) => {
-  // A rejection ends the worker, which its owner reports as a failure.
   void Effect.runPromise(answer(message)).then((reply) => parentPort?.postMessage(reply))
 })

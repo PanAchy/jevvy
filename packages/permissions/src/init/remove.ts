@@ -20,13 +20,10 @@ export class RemoveError extends Schema.TaggedError<RemoveError, { readonly bran
 
 export interface RemovalState {
   readonly installed: readonly InitHarness[]
-  /** Harnesses whose CLI is missing or failed, so Jevvy may still be installed there. */
   readonly unchecked: readonly InitHarness[]
-  /** The unchecked harnesses whose command exists. Those may still use Jevvy's settings. */
   readonly failed: readonly InitHarness[]
   readonly hasConfig: boolean
   readonly hasHistory: boolean
-  /** OpenCode's global config has the rule that makes it ask about every shell command. */
   readonly hasShellAsk: boolean
 }
 
@@ -120,7 +117,6 @@ export class RemovePlatform extends Context.Service<RemovePlatform, {
       deleteHistory: Effect.fn("RemovePlatform.deleteHistory")(function*(configPath: string) {
         const directory = metrics(configPath)
 
-        // Without a history, a folder with this name is not Jevvy's.
         if (!(yield* fs.exists(paths.join(directory, "history.sqlite")))) return
         yield* Effect.forEach(historyFileNames, (name) => fs.remove(paths.join(directory, name), { force: true }), { discard: true })
         yield* removeEmptyDirectory(directory)
@@ -129,7 +125,6 @@ export class RemovePlatform extends Context.Service<RemovePlatform, {
   }))
 }
 
-/** Settings and history are shared, so they may go only when no harness still uses them. */
 export const remainingHarnesses = (state: RemovalState, harnesses: readonly InitHarness[]): readonly InitHarness[] =>
   state.installed.filter((harness) => !harnesses.includes(harness))
 

@@ -185,7 +185,6 @@ const isIndirectCommand = (command: string): boolean =>
   /^(?:timeout|time|nice|nohup|stdbuf|command|builtin|noglob|xargs|env)(?:\s|$)/.test(command) ||
   /^[A-Za-z_][A-Za-z0-9_]*=/.test(command)
 
-/** The part from each later word on, since any program may run its arguments, such as `sudo` or `/usr/bin/env`. */
 const possibleNestedCommands = (part: string): readonly string[] => {
   const words = part.split(" ")
 

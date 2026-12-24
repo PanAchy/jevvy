@@ -70,7 +70,6 @@ export type InitProvider =
       readonly apiKey?: Redacted.Redacted<string>
     }
 
-/** Selects a provider whose saved settings stay exactly as they are. */
 export interface SavedProvider {
   readonly provider: InitProvider["provider"]
   readonly saved: true
@@ -170,7 +169,6 @@ export class InitPlatform extends Context.Service<InitPlatform, {
         Context.add(Path.Path, paths), Context.add(ChildProcessSpawner.ChildProcessSpawner, spawner),
       )
 
-      /** Hosts leave an existing install at its old version, so ask for the newest one. A failure keeps the working install. */
       const updateExisting = Effect.fn("InitPlatform.updateExisting")(function*(harness: InitHarness, args: readonly string[], retries: number) {
         const updated = yield* readHarness(harness, args, retries).pipe(Effect.provide(services))
 
@@ -420,7 +418,6 @@ export const renderJevvyConfig = Effect.fn("Init.renderJevvyConfig")(function*(
   updated = updateJsonc(updated, ["provider"], provider.provider)
 
   if ("saved" in provider) {
-    // The saved settings already fit this provider.
   } else if (provider.provider === "laya" && preserveLayaPolicy) {
     for (const field of ["endpoint", "model", "apiKey"] as const) {
       updated = updateJsonc(updated, ["providers", "laya", field], settings?.[field])
@@ -429,7 +426,6 @@ export const renderJevvyConfig = Effect.fn("Init.renderJevvyConfig")(function*(
     updated = updateJsonc(updated, ["providers", provider.provider, "apiKey"], settings?.apiKey)
   } else {
     if (savedProvider !== undefined) {
-      // One field at a time keeps the user's comments.
       for (const field of new Set([...Object.keys(savedProvider), ...Object.keys(settings ?? {})])) {
         updated = updateJsonc(updated, ["providers", provider.provider, field], settings?.[field])
       }
@@ -445,7 +441,6 @@ export const renderJevvyConfig = Effect.fn("Init.renderJevvyConfig")(function*(
   return updated.endsWith("\n") ? updated : `${updated}\n`
 })
 
-/** Stops before any question when setup could not save the answers. Setup itself replaces provider settings. */
 export const checkExistingConfig = Effect.fn("Init.checkExistingConfig")(function*(existing: string | undefined): Effect.fn.Return<void, InitError> {
   const problem = existing === undefined ? undefined : yield* findConfigProblem(existing)
 

@@ -3,7 +3,6 @@ import { dirname, isAbsolute, join, resolve } from "node:path"
 
 export const globalClaudeConfigDirectory = (): string => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")
 
-/** A relative path starts from the home folder. From the current folder, a repository could supply the configuration. */
 export const globalJevvyConfigPath = (): string => {
   const override = process.env.JEVVY_CONFIG?.trim()
 
