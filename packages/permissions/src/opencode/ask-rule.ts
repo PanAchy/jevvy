@@ -32,22 +32,27 @@ const matches = (input: string, pattern: string): boolean => {
 const isReviewAsk = (action: string, rule: Rule, reviewAskPatterns: readonly string[]): boolean =>
   action === "shell" && ((rule.action === "shell" && rule.resource === "*") || reviewAskPatterns.includes(rule.resource))
 
+/** Whether an ask belongs to the user. `analyzed` is false when OpenCode could not split the command into its parts. */
 export const hasExplicitAsk = (
   action: string,
   resources: readonly string[],
   rules: readonly Rule[],
   reviewAskPatterns: readonly string[] = [],
-): boolean => resources.some((resource) => {
-  for (let index = rules.length - 1; index >= 0; index--) {
-    const rule = rules[index]
+  analyzed = true,
+): boolean => {
+  const isUserAsk = (rule: Rule) => rule.effect === "ask" && !isReviewAsk(action, rule, reviewAskPatterns)
 
-    if (matches(action, rule.action) && matches(resource, rule.resource)) {
-      return rule.effect === "ask" && !isReviewAsk(action, rule, reviewAskPatterns)
-    }
-  }
+  // Any part of the command could match one of these rules, and nobody can tell which.
+  if (!analyzed && rules.some((rule) => matches(action, rule.action) && isUserAsk(rule))) return true
 
-  return false
-})
+  const winners = resources.map((resource) =>
+    rules.filter((rule) => matches(action, rule.action) && matches(resource, rule.resource)).at(-1))
+
+  // When the rules allow everything, something else asked, such as another plugin.
+  const askedElsewhere = winners.length > 0 && winners.every((rule) => rule?.effect === "allow")
+
+  return askedElsewhere || winners.some((rule) => rule !== undefined && isUserAsk(rule))
+}
 
 /** Index of the last rule that matches every shell command, or -1. The last match wins, so no earlier rule applies. */
 export const lastShellCatchAll = (rules: readonly Rule[]): number =>

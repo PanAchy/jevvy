@@ -38,6 +38,8 @@ OpenCode nominations identify resource-pattern strings. Listing `*` does not nom
 
 If any resource has an unlisted winning ask, Jevvy leaves the whole request with OpenCode. Non-shell requests are never delegated.
 
+Jevvy also leaves a request with OpenCode when your rules allow it but another plugin asks, and when OpenCode could not analyze the command and you have an unlisted shell ask.
+
 ## Claude Code
 
 Claude Code's exact `Bash` and `Bash(*)` review invitations remain enabled without nominations. Its list is read on each hook invocation. To use the example above, keep this native rule in a visible Claude settings file:
@@ -55,6 +57,6 @@ Claude Code's exact `Bash` and `Bash(*)` review invitations remain enabled witho
 - `Bash(git:*)` requires its own nomination even though Claude matches it like `Bash(git *)`.
 - `*` nominates only an exact native `*` ask entry, not every ask rule. The hook still reviews only Bash `PermissionRequest` events.
 
-Nominations support bare tool names or tool-name `*` globs matching Bash, and command selectors such as `Bash(git *)`. Malformed entries, input-parameter selectors such as `Bash(timeout:1000)`, and unrecognized semantics remain host-owned even if nominated. Quoting, wrappers, substitutions and other uncertain command matching still cause abstention when a command-specific ask exists, including a nominated one.
+Nominations support bare tool names or tool-name `*` globs matching Bash, and command selectors such as `Bash(git *)`. Malformed entries, input-parameter selectors such as `Bash(timeout:1000)`, and unrecognized semantics remain host-owned even if nominated. Quoting, wrappers, substitutions and other uncertain command matching still cause abstention when a command-specific ask exists, including a nominated one. The same applies when a later word could start a matching command, as in `sudo git push`.
 
-Claude evaluates deny before ask before allow, not last-match-wins. The command hook exposes neither the matched rule nor a complete effective configuration snapshot. Jevvy inspects visible user, project, local and worktree settings and preserves every potentially matching non-nominated ask. Managed, CLI and session rules are not visible to this inspection. Unreadable settings or unreliable command capture cause abstention. These nominations do not provide winning-rule fidelity or extend review beyond the existing permission-request boundary.
+Claude evaluates deny before ask before allow, not last-match-wins. The command hook exposes neither the matched rule nor a complete effective configuration snapshot. Jevvy inspects visible user, project, local and worktree settings and preserves every potentially matching non-nominated ask. It reads them for both the current folder and the folder Claude Code started in. Managed, CLI and session rules are not visible to this inspection. Unreadable settings or unreliable command capture cause abstention. So does a request to run outside the sandbox, and a project whose settings use `env` to set a variable Jevvy reads, such as `JEVVY_CONFIG` or a provider key. These nominations do not provide winning-rule fidelity or extend review beyond the existing permission-request boundary.
