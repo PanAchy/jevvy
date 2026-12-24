@@ -15,6 +15,7 @@ export interface EvaluationEvent {
   readonly source?: PermissionEvaluation["source"]
   readonly action: string
   readonly resources: PermissionEvaluation["resources"]
+  readonly metadata?: PermissionEvaluation["metadata"]
   effect: PermissionEvaluation["effect"]
   message?: string
 }

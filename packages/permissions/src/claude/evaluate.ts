@@ -6,6 +6,7 @@ const BashInput = Schema.Struct({
   description: Schema.optionalKey(Schema.String),
   timeout: Schema.optionalKey(Schema.Finite),
   run_in_background: Schema.optionalKey(Schema.Boolean),
+  dangerouslyDisableSandbox: Schema.optionalKey(Schema.Boolean),
 })
 
 // Only the fields Jevvy uses. Requiring others would turn it off silently when Claude Code changes one.
@@ -57,7 +58,9 @@ export type ClaudeHookOutput = NonNullable<ReturnType<typeof permissionReviewOut
 export const decodeClaudeHookEvent = (raw: string): ClaudeHookEvent | undefined =>
   Schema.decodeOption(ClaudeHookEventJson)(raw).pipe(
     Option.filter((event) =>
-      event.hook_event_name !== "PermissionRequest" || event.tool_input.command.trim().length > 0),
+      event.hook_event_name !== "PermissionRequest" || (event.tool_input.command.trim().length > 0 &&
+        // The reviewer sees only the command, so it cannot judge a request to leave the sandbox.
+        event.tool_input.dangerouslyDisableSandbox !== true)),
     Option.getOrUndefined,
   )
 

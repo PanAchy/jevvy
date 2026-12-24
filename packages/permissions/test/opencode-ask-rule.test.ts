@@ -28,8 +28,22 @@ describe("OpenCode effective ask rules", () => {
       { action: "shell", resource: "pnpm build", effect: "allow" as const },
     ]
 
-    expect(hasExplicitAsk("shell", ["pnpm build"], rules)).toBe(false)
+    expect(hasExplicitAsk("shell", ["pnpm build", "pwd"], rules)).toBe(false)
     expect(hasExplicitAsk("shell", ["pnpm test"], rules)).toBe(true)
+  })
+
+  it("leaves an ask to the user when the rules allow the command, since another plugin raised it", () => {
+    expect(hasExplicitAsk("shell", ["deploy"], [{ action: "shell", resource: "*", effect: "allow" }])).toBe(true)
+  })
+
+  it("leaves a command OpenCode could not analyze to the user when a specific ask exists", () => {
+    const baseline = { action: "shell", resource: "*", effect: "ask" as const }
+    const push = { action: "shell", resource: "git push *", effect: "ask" as const }
+    const command = "echo hi\ngit push origin main\necho 'x"
+
+    expect(hasExplicitAsk("shell", [command], [baseline, push], [], false)).toBe(true)
+    expect(hasExplicitAsk("shell", [command], [baseline, push], ["git push *"], false)).toBe(false)
+    expect(hasExplicitAsk("shell", [command], [baseline], [], false)).toBe(false)
   })
 
   it("keeps wildcard action asks human-only instead of treating them as a shell baseline", () => {
@@ -107,7 +121,7 @@ describe("OpenCode effective ask rules", () => {
   it("keeps the existing shell invitation and implicit asks unchanged", () => {
     expect(hasExplicitAsk("shell", ["pwd"], [{ action: "shell", resource: "*", effect: "ask" }], [])).toBe(false)
     expect(hasExplicitAsk("shell", ["pwd"], [], ["*"])).toBe(false)
-    expect(hasExplicitAsk("shell", ["pwd"], [{ action: "shell", resource: "*", effect: "allow" }], ["*"])).toBe(false)
+    expect(hasExplicitAsk("shell", ["pwd"], [{ action: "shell", resource: "*", effect: "allow" }], ["*"])).toBe(true)
     expect(hasExplicitAsk("shell", ["pwd"], [{ action: "shell", resource: "*", effect: "deny" }], ["*"])).toBe(false)
   })
 

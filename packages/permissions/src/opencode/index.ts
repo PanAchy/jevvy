@@ -74,7 +74,7 @@ export default Plugin.define({
         explicitAsk: hasExplicitAsk(event.action, event.resources, [
           ...agent.data.permissions,
           ...session.permissions ?? [],
-        ], reviewAskPatterns),
+        ], reviewAskPatterns, event.metadata?.reason === undefined),
       }
     }).pipe(Effect.orElseSucceed(() => undefined))
 

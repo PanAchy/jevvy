@@ -14,7 +14,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as TestClock from "effect/testing/TestClock"
 import { hasHostAsk, loadAskRules as inspectAskRules } from "../src/claude/ask-rules.ts"
 
-const loadAskRules = (cwd: string, configDir: string) => inspectAskRules(cwd, configDir).pipe(Effect.provide(NodeServices.layer))
+const loadAskRules = (cwd: string, configDir: string, projectDir = "") => inspectAskRules(cwd, configDir, projectDir).pipe(Effect.provide(NodeServices.layer))
 
 const scratch = (prefix: string) => Effect.flatMap(
   FileSystem.FileSystem,
@@ -139,7 +139,20 @@ describe("Claude Code configured asks", () => {
     expect(hasHostAsk(command, [])).toBe(false)
   })
 
-  it.each(["Bash(run_in_background:true)", "Bash(timeout:1000)"])("leaves input-parameter ask %s to the host", (rule) => {
+  it.each([
+    "git  push origin", "git\tpush origin", "sudo git push origin", "sudo -u me git push origin", "setsid git push",
+    "/usr/bin/git push origin", "/usr/bin/env git push origin", "FOO+=1 git push origin", "FOO[0]=1 git push origin",
+    "pwd; exec git push origin",
+  ])("leaves %s to a git push ask", (command) => {
+    expect(hasHostAsk(command, ["Bash(git push *)"])).toBe(true)
+    expect(hasHostAsk(command, ["Bash(docker *)"])).toBe(false)
+  })
+
+  it.each(["Bash( git push *)", "Bash(git push * )", "Bash(git  push *)", "Bash( *)"])("honors the loosely spaced ask %s", (rule) => {
+    expect(hasHostAsk("git push origin", [rule])).toBe(true)
+  })
+
+  it.each(["Bash(dangerouslyDisableSandbox:*)", "Bash(run_in_background:true)", "Bash(timeout:1000)"])("leaves input-parameter ask %s to the host", (rule) => {
     expect(hasHostAsk("pwd", [rule])).toBe(true)
   })
 
@@ -165,6 +178,37 @@ describe("Claude Code configured asks", () => {
     expect(yield* loadAskRules(project, user)).toEqual(["Bash(git push *)", "Bash(pnpm build)", "Bash"])
 
     yield* fs.writeFileString(paths.join(directory, "settings.local.json"), "not json")
+    expect(yield* loadAskRules(project, user)).toBeUndefined()
+  }).pipe(Effect.provide(NodeServices.layer)))
+
+  it.effect("keeps the asks of the folder Claude Code started in after a cd", () => Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const paths = yield* Path.Path
+    const root = yield* scratch("claude-asks-cd-")
+    const started = paths.join(root, "packages", "app")
+    const nested = paths.join(started, "src")
+    yield* fs.makeDirectory(nested, { recursive: true })
+    yield* fs.makeDirectory(paths.join(started, ".claude"))
+    yield* fs.writeFileString(paths.join(started, ".claude", "settings.json"), '{"permissions":{"ask":["Bash(git push *)"]}}')
+
+    expect(yield* loadAskRules(nested, paths.join(root, "user"), started)).toEqual(["Bash(git push *)"])
+  }).pipe(Effect.provide(NodeServices.layer)))
+
+  it.effect.each(["JEVVY_CONFIG", "OPENROUTER_API_KEY"])("does not review when a project sets %s", (name) => Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const paths = yield* Path.Path
+    const root = yield* scratch("claude-asks-env-")
+    const settings = JSON.stringify({ env: { [name]: "value" } })
+    const project = paths.join(root, "project")
+    const user = paths.join(root, "user")
+    yield* fs.makeDirectory(paths.join(project, ".claude"), { recursive: true })
+    yield* fs.makeDirectory(user)
+
+    yield* fs.writeFileString(paths.join(user, "settings.json"), settings)
+    expect(yield* loadAskRules(project, user)).toEqual([])
+    yield* fs.writeFileString(paths.join(project, ".claude", "settings.json"), '{"env":{"OTHER":"value"}}')
+    expect(yield* loadAskRules(project, user)).toEqual([])
+    yield* fs.writeFileString(paths.join(project, ".claude", "settings.json"), settings)
     expect(yield* loadAskRules(project, user)).toBeUndefined()
   }).pipe(Effect.provide(NodeServices.layer)))
 

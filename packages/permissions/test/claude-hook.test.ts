@@ -367,6 +367,14 @@ Claude Code permissions are unchanged.`,
     expect(output).toBeUndefined()
   }))
 
+  it.effect("leaves a request to run outside the sandbox to the user", () => Effect.gen(function*() {
+    const load = () => Effect.succeed(ready(reviewer({ effect: "allow", judgments: [] }, [])))
+    const request = (dangerouslyDisableSandbox: boolean) => JSON.stringify({ ...permissionEvent(), tool_input: { command: "pwd", dangerouslyDisableSandbox } })
+
+    expect(yield* createClaudeHookHandler(load)(request(true))).toBeUndefined()
+    expect(yield* createClaudeHookHandler(load)(request(false))).toEqual(permissionAllowOutput)
+  }))
+
   it.effect("abstains before loading configuration when a Bash timeout overflows", () => Effect.gen(function*() {
     const load = vi.fn(() => Effect.succeed(ready(reviewer({ effect: "allow", judgments: [] }, []))))
     const input = JSON.stringify({ ...permissionEvent(), tool_input: { command: "pwd", timeout: "overflow" } })
