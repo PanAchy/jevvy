@@ -11,17 +11,12 @@ export class ConfigLeaseError extends Schema.TaggedError<ConfigLeaseError, { rea
 
 const STALE_MS = 10_000
 
-/** A lock dated in the future was left behind before the clock moved back. A lock in use is refreshed every 2 seconds. */
 const isStale = (lock: string): boolean => {
   const modifiedMs = fs.statSync(lock, { throwIfNoEntry: false })?.mtimeMs
 
   return modifiedMs !== undefined && Math.abs(Date.now() - modifiedMs) > STALE_MS
 }
 
-/**
- * Removes a lock that a crashed process left behind. Only one process may do so at a time and it checks again first,
- * so it cannot remove the lock that another process just took.
- */
 const removeStaleLock = (lock: string) => {
   if (!isStale(lock)) return
   const takeover = `${lock}-takeover`
@@ -59,7 +54,6 @@ export const acquireConfigLease = Effect.fn("ConfigLease.acquire")(function*(pat
       try {
         removeStaleLock(lockPath)
       } catch {
-        // Another process is removing it. The attempt below then fails and is retried.
       }
 
       fs.mkdir(target, { mode: 0o700 }, callback)

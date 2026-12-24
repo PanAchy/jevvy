@@ -13,7 +13,6 @@ import { inactiveReason } from "../review-state.ts"
 import type { ReviewStatus } from "../review-state.ts"
 import { findClaudeSetupProblem } from "./hook.ts"
 
-/** Session start already warns about setup problems, so they are reported here as idle: shown only on request. */
 const readStatus = Effect.fn("ClaudeCode.readStatus")(function*(control: ReviewControl): Effect.fn.Return<ReviewStatus, never, FileSystem.FileSystem> {
   const state = yield* control.read("claude").pipe(Effect.orElseSucceed(() => undefined))
 
@@ -34,7 +33,6 @@ const run = Effect.fn("ClaudeCode.runControl")(function*() {
 
     let status = yield* readStatus(control)
 
-    // Turning off a review that cannot run would hide the reason, so explain it instead.
     if (operation === "toggle" && inactiveReason(status) === undefined) {
       yield* control.change("claude")
       status = yield* readStatus(control)

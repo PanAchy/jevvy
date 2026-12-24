@@ -13,13 +13,11 @@ const isPrivateFile = (info: fs.Stats): boolean =>
 
 const isPrivateFolder = (info: fs.Stats): boolean => info.isDirectory() && isOwn(info) && (info.mode & 0o777) === 0o700
 
-/** Nobody but its owner and root may replace what is in it. A sticky folder such as /tmp protects its entries. */
 const isTrustedAncestor = (info: fs.Stats): boolean =>
   info.isDirectory() && (info.uid === 0 || isOwn(info)) && ((info.mode & 0o022) === 0 || (info.mode & 0o1000) !== 0)
 
 const inspect = (path: string) => fs.lstatSync(path, { throwIfNoEntry: false })
 
-/** Why the history cannot be private here. Other files in the folder are ignored. It changes and opens nothing. */
 export const findHistoryProblem = (configPath: string, platform: string = process.platform) => {
   if (platform === "win32") return "unsupported-platform"
 
@@ -55,7 +53,6 @@ const ignoreExisting = (create: () => void) => {
   }
 }
 
-/** Creates the private folder and an empty database where they are missing. Returns the folder. */
 export const prepareHistoryFolder = (configPath: string): string => {
   const root = join(resolve(dirname(configPath)), "metrics")
   const before = findHistoryProblem(configPath)
@@ -72,7 +69,6 @@ export const prepareHistoryFolder = (configPath: string): string => {
   return root
 }
 
-/** Writes the instructions for reading the history, also over an older version or a file that a crash cut short. */
 export const refreshHistoryMetadata = (root: string) => {
   const { O_CREAT, O_NOFOLLOW, O_TRUNC, O_WRONLY } = fs.constants
 

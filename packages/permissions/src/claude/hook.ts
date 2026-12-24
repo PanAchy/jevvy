@@ -24,7 +24,6 @@ import type { ApprovalQuestions } from "../questions.ts"
 import { reviewNote } from "../review-note.ts"
 import type { ReviewOutcome } from "../review-note.ts"
 
-/** Claude Code stops the hook after 10 seconds. Ending sooner lets Jevvy record that the provider did not answer. */
 const MAX_REVIEW_MS = 8000
 
 export type ClaudeReviewerSetup =
@@ -45,7 +44,6 @@ export interface ClaudeHistoryConfiguration {
 
 export type ClaudeHistoryLoader = (configuration: ClaudeHistoryConfiguration) => Effect.Effect<HistoryObserver | undefined, never, Scope.Scope>
 
-/** `message` is the session start block. `reason` is the same guidance on one line, for a notification. */
 const unavailable = (summary: string, actions: readonly string[]) => ({
   kind: "unavailable",
   message: ["\n⚠ Jevvy setup required!", "", summary, ...actions, "", "Claude Code permissions are unchanged."].join("\n"),
@@ -108,7 +106,6 @@ const connectClaudeProvider = ({ config, configPath }: ClaudeConfiguration) => {
   return missingClaudeCredential(config.selection.provider, configPath)
 }
 
-/** Why Jevvy cannot review Claude Code commands, or undefined when setup is complete. */
 export const findClaudeSetupProblem = Effect.fn("ClaudeCode.findSetupProblem")(function*() {
   const loaded = yield* loadClaudeConfiguration()
   const setup = loaded.kind === "configured" ? connectClaudeProvider(loaded.configuration) : loaded

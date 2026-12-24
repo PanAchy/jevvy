@@ -373,7 +373,6 @@ export const confirmShellReview = Effect.gen(function*() {
   return yield* Controls.confirm({ message: "Have OpenCode ask, so Jevvy can check commands first?", initial: false })
 })
 
-/** Puts the saved provider first, so accepting the defaults changes nothing. */
 export const providerChoices = (current: ProviderName | undefined): readonly Controls.Choice<ProviderName>[] => [
   ...providerSetupChoices.filter(({ value }) => value === current).map((choice) => ({ ...choice, description: `current; ${choice.description}` })),
   ...providerSetupChoices.filter(({ value }) => value !== current),

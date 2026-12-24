@@ -8,7 +8,6 @@ import type { InitHarness, InitPlan, InitProvider, SavedProvider } from "./index
 import { endpointError, layaEndpointError, microsoftEndpointError } from "./prompt.ts"
 import { readSavedProvider } from "./saved-provider.ts"
 
-/** Answers given on the command line, for setup without prompts. */
 export interface InitOptions {
   readonly harnesses: readonly InitHarness[]
   readonly provider?: InitProvider["provider"]
@@ -42,7 +41,6 @@ const rejectUnused = (options: InitOptions, provider: InitProvider["provider"]):
   return options.accountId !== undefined && provider !== "cloudflare" ? fail("--account-id applies to Cloudflare only.") : Effect.void
 }
 
-/** Builds a plan from flags, saved settings, and the environment. API keys never come from a flag, so they stay out of shell history. */
 export const planFromOptions = Effect.fn("Init.planFromOptions")(function*(
   options: InitOptions,
   existing: string | undefined,
@@ -70,7 +68,6 @@ export const planFromOptions = Effect.fn("Init.planFromOptions")(function*(
 
   const endpoint = options.endpoint ?? saved?.endpoint
 
-  // A saved key belongs to the server it was saved for.
   const savedKey = endpoint === saved?.endpoint ? saved?.apiKey : undefined
 
   const keyVariable = options.apiKeyEnv ?? (provider === "custom" ? undefined : providerApiKeyEnvironment(provider))

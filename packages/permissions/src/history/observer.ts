@@ -44,7 +44,6 @@ const project = (input: HistoryObservation): HistoryEvent | undefined => {
   }
 }
 
-/** Claude Code starts one process per review and waits for it to exit, so the review is stored at once. */
 export const createImmediateHistory = (configPath: string): HistoryObserver => ({
   observe: Effect.fn("ReviewHistory.observeImmediately")(function*(input) {
     const event = project(input)
@@ -53,7 +52,6 @@ export const createImmediateHistory = (configPath: string): HistoryObserver => (
   }),
 })
 
-/** Keeps reviews in memory until the worker has stored them. A failed batch is sent again. */
 export const createHistoryObserver = Effect.fn("ReviewHistory.createObserver")(function*(options: {
   readonly enabled: boolean
   readonly configPath: string

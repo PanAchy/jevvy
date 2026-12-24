@@ -26,7 +26,6 @@ export const jevvyPluginSpecs = (raw: string): readonly string[] =>
       .filter((spec) => spec === OPENCODE_PLUGIN || spec.startsWith(`${OPENCODE_PLUGIN}@`)),
   })
 
-/** Jevvy entries in OpenCode's global config. `None` means OpenCode could not say. */
 export const opencodePlugins = Effect.fn("Init.opencodePlugins")(function*() {
   const fs = yield* FileSystem.FileSystem
   const paths = yield* Path.Path
@@ -46,7 +45,6 @@ const decodePlugins = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Ar
 
 const decodeMarketplaces = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.Struct({ name: Schema.String }))))
 
-/** What Claude Code has of Jevvy. `None` means Claude Code could not say. */
 export const claudeInstall = Effect.fn("Init.claudeInstall")(function*() {
   const plugins = (yield* readHarness("claude", ["plugin", "list", "--json"])).pipe(Option.flatMap(decodePlugins))
   const marketplaces = (yield* readHarness("claude", ["plugin", "marketplace", "list", "--json"])).pipe(Option.flatMap(decodeMarketplaces))

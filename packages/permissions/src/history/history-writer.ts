@@ -30,7 +30,6 @@ const exchange = Effect.fn("ReviewHistory.exchange")(function*(worker: NativeWor
 
     if (Option.isNone(reply)) return failed()
 
-    // An earlier batch was interrupted before its answer arrived.
     if (reply.value.id !== id) return
     settle(reply.value.problem === null ? Effect.void : Effect.fail(new HistoryStorageError({ kind: reply.value.problem })))
   }
@@ -41,7 +40,6 @@ const exchange = Effect.fn("ReviewHistory.exchange")(function*(worker: NativeWor
     worker.on("messageerror", failed)
     worker.on("error", failed)
     worker.on("exit", failed)
-    // The process may not exit while a batch is being stored.
     worker.ref()
     worker.postMessage({ id, events })
   }).pipe(
@@ -56,7 +54,6 @@ const exchange = Effect.fn("ReviewHistory.exchange")(function*(worker: NativeWor
   )
 })
 
-/** Stores batches in a worker thread, so that waiting for the disk does not block the host. Send one batch at a time. */
 export const openHistoryWriter = Effect.fn("ReviewHistory.openWriter")(function*(configPath: string, spawn = spawnHistoryWorker) {
   let worker: NativeWorker | undefined
   let lastId = 0

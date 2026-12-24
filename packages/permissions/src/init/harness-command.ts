@@ -27,7 +27,6 @@ export const harnessCommand = (
   })
 }
 
-/** Whether the harness's command exists, whatever happens when it runs. */
 export const hasHarnessCommand = Effect.fn("Init.hasHarnessCommand")(function*(harness: InitHarness) {
   const fs = yield* FileSystem.FileSystem
   const paths = yield* Path.Path
@@ -54,7 +53,6 @@ const captureHarness = Effect.fn("Init.captureHarness")(function*(harness: InitH
   return output.code === 0 ? output.stdout : undefined
 }, Effect.scoped, Effect.option, Effect.map(Option.flatMap(Option.fromUndefinedOr)))
 
-/** Runs a harness command quietly and returns its output. `None` means the command is missing, failed, or took too long. */
 export const readHarness = Effect.fn("Init.readHarness")(function*(harness: InitHarness, args: readonly string[], retries = 0) {
   const fs = yield* FileSystem.FileSystem
   // An empty directory keeps the current project's settings out of the answer. Retries share it, because OpenCode loads plugins per directory.

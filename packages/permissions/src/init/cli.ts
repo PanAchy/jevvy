@@ -82,7 +82,6 @@ export const executeInit = Effect.fn("InitCli.execute")(function*<R>(
   Effect.catch((error) => frontend.showError(error.message).pipe(Effect.as(1))),
 ))
 
-/** Runs setup from flags. It stops instead of asking, and changes OpenCode's rules only when told to. */
 export const optionsFrontend = (
   options: InitOptions & { readonly shellAsk: boolean },
   environment: Readonly<Record<string, string | undefined>>,

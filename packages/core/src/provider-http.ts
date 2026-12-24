@@ -74,7 +74,6 @@ const classifyError = (status: number, codes: readonly string[]): JevProviderErr
 
   if (status === 429) return "rate-limited"
 
-  // Other client errors are about this one command, such as its size, so they are not an outage.
   if (status >= 400 && status < 500 && status !== 408 && status !== 425) return "invalid-request"
 
   return "unavailable"
@@ -123,7 +122,6 @@ export const executeProviderRequest = Effect.fn("ProviderHttp.execute")(function
   const response = yield* HttpClient.execute(request).pipe(Effect.provide(FetchHttpClient.layer), Effect.mapError(unavailable))
 
   if (response.status >= 200 && response.status < 300) {
-    // Read here, so a connection that breaks off is not mistaken for an unrecognized answer.
     yield* response.text.pipe(Effect.mapError(unavailable))
 
     return response

@@ -44,7 +44,6 @@ export interface PermissionReviewerOptions {
   readonly questions?: ApprovalQuestions
   readonly timeoutMs?: number
   readonly cacheCapacity?: number
-  /** Names the provider when it does not answer in time. */
   readonly provider?: JevProvider
   readonly healthStore?: ProviderHealthStore
 }
