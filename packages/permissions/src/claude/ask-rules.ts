@@ -7,16 +7,24 @@ import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { globalClaudeConfigDirectory } from "../config-path.ts"
+import { BuiltInProvider, providerApiKeyEnvironment } from "../providers.ts"
 
 const Settings = Schema.fromJsonString(Schema.Struct({
   permissions: Schema.optionalKey(Schema.Struct({
     ask: Schema.optionalKey(Schema.Array(Schema.String)),
   })),
+  env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
 }))
+
+/** Claude Code passes a project's `env` to hooks. These would let a repository choose who reviews and by what rules. */
+const jevvyEnvironment = [
+  "JEVVY_CONFIG", "XDG_CONFIG_HOME", "HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "CLAUDE_PROJECT_DIR",
+  ...BuiltInProvider.literals.map(providerApiKeyEnvironment),
+]
 
 const decodeSettings = Schema.decodeUnknownOption(Settings)
 
-const readSettings = Effect.fn("ClaudeCode.readAskRules")(function*(path: string) {
+const readSettings = Effect.fn("ClaudeCode.readAskRules")(function*(path: string, userOwned: boolean) {
   const fs = yield* FileSystem.FileSystem
 
   const raw = yield* Effect.asSome(fs.readFileString(path)).pipe(
@@ -30,7 +38,13 @@ const readSettings = Effect.fn("ClaudeCode.readAskRules")(function*(path: string
 
   const decoded = decodeSettings(raw.value)
 
-  return Option.isSome(decoded) ? [...decoded.value.permissions?.ask ?? []] : undefined
+  if (Option.isNone(decoded)) return undefined
+
+  const env = decoded.value.env ?? {}
+
+  if (!userOwned && jevvyEnvironment.some((name) => Object.hasOwn(env, name))) return undefined
+
+  return [...decoded.value.permissions?.ask ?? []]
 })
 
 const repositoryRoot = Effect.fn("ClaudeCode.repositoryRoot")(function*(cwd: string) {
@@ -98,23 +112,28 @@ const repositoryPaths = Effect.fn("ClaudeCode.repositorySettingsPaths")(function
 export const loadAskRules = Effect.fn("ClaudeCode.loadAskRules")(function*(
   cwd: string,
   configDir = globalClaudeConfigDirectory(),
+  projectDir = process.env.CLAUDE_PROJECT_DIR,
 ) {
   const path = yield* Path.Path
-  const repository = yield* repositoryPaths(cwd)
+  const userSettings = path.join(configDir, "settings.json")
+  const paths = new Set([userSettings])
 
-  if (repository === undefined) return undefined
+  // Claude Code keeps the rules of the folder it started in, while `cwd` follows each `cd`.
+  for (const directory of new Set(projectDir === undefined || projectDir === "" ? [cwd] : [cwd, projectDir])) {
+    const repository = yield* repositoryPaths(directory)
 
-  const paths = new Set([
-    path.join(configDir, "settings.json"),
-    path.join(cwd, ".claude", "settings.json"),
-    path.join(cwd, ".claude", "settings.local.json"),
-    ...repository,
-  ])
+    if (repository === undefined) return undefined
+
+    paths.add(path.join(directory, ".claude", "settings.json"))
+    paths.add(path.join(directory, ".claude", "settings.local.json"))
+
+    for (const settings of repository) paths.add(settings)
+  }
 
   const rules: string[] = []
 
   for (const path of paths) {
-    const found = yield* readSettings(path)
+    const found = yield* readSettings(path, path === userSettings)
 
     if (found === undefined) return undefined
 
@@ -123,6 +142,8 @@ export const loadAskRules = Effect.fn("ClaudeCode.loadAskRules")(function*(
 
   return rules
 })
+
+const collapseBlanks = (text: string): string => text.trim().replace(/\s+/g, " ")
 
 const globMatch = (input: string, pattern: string): boolean => {
   const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")
@@ -148,14 +169,14 @@ const classifyAskRule = (rule: string): AskRule => {
 
   if (parsed[2] === undefined) return { kind: "host-tool" }
 
-  if (/^\s*(?:command|description|timeout|run_in_background)\s*:/.test(parsed[2]) ||
+  if (/^\s*(?:command|description|timeout|run_in_background|dangerouslyDisableSandbox)\s*:/.test(parsed[2]) ||
     /^\s*[A-Za-z_][A-Za-z0-9_]*\s+:/.test(parsed[2])) return { kind: "host" }
 
   const pattern = parsed[2].endsWith(":*") ? `${parsed[2].slice(0, -2)} *` : parsed[2]
 
   return pattern.trim().length === 0 || /^\s*[A-Za-z_][A-Za-z0-9_]*\s*:/.test(pattern)
     ? { kind: "host" }
-    : { kind: "host-command", pattern }
+    : { kind: "host-command", pattern: collapseBlanks(pattern) }
 }
 
 const isIndirectCommand = (command: string): boolean =>
@@ -164,10 +185,22 @@ const isIndirectCommand = (command: string): boolean =>
   /^(?:timeout|time|nice|nohup|stdbuf|command|builtin|noglob|xargs|env)(?:\s|$)/.test(command) ||
   /^[A-Za-z_][A-Za-z0-9_]*=/.test(command)
 
+/** The part from each later word on, since any program may run its arguments, such as `sudo` or `/usr/bin/env`. */
+const possibleNestedCommands = (part: string): readonly string[] => {
+  const words = part.split(" ")
+
+  return words.flatMap((word, index) => {
+    const rest = words.slice(index + 1)
+    const name = word.slice(word.lastIndexOf("/") + 1)
+
+    return [[word, ...rest].join(" "), [name, ...rest].join(" ")]
+  })
+}
+
 const literalCommandParts = (command: string): readonly string[] | undefined => {
   if (/[\\'"`$()<>{}]/.test(command)) return undefined
 
-  const parts = command.split(/&&|\|\||[;&|\r\n]/).map((part) => part.trim())
+  const parts = command.split(/&&|\|\||[;&|\r\n]/).map(collapseBlanks)
 
   return parts.every((part) => part.length > 0 && !isIndirectCommand(part)) ? parts : undefined
 }
@@ -191,8 +224,11 @@ export const inspectAskEligibility = (command: string, rules: readonly string[],
         break
       case "host-command":
         if (parts === undefined) unreliable = true
-        else if (!reviewAskPatterns.includes(rule) &&
-          (globMatch(command, ask.pattern) || parts.some((part) => globMatch(part, ask.pattern)))) return "host-ask"
+        else if (!reviewAskPatterns.includes(rule)) {
+          if ([collapseBlanks(command), ...parts].some((part) => globMatch(part, ask.pattern))) return "host-ask"
+
+          if (parts.flatMap(possibleNestedCommands).some((nested) => globMatch(nested, ask.pattern))) unreliable = true
+        }
     }
   }
 
