@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Schedule, Schema, Semaphore } from "effect"
+import { Context, Effect, Fiber, Layer, Schedule, Schema, Semaphore } from "effect"
 import { createReviewIndicator } from "./review-indicator.ts"
 import type { ReviewIndicatorState } from "./review-indicator.ts"
 import { inactiveReason } from "./review-state.ts"
@@ -7,6 +7,8 @@ import type { ReviewStatus } from "./review-state.ts"
 export class ReviewPresentationError extends Schema.TaggedError<ReviewPresentationError, { readonly brand: unique symbol }>()("ReviewPresentationError", {
   message: Schema.String,
 }) {}
+
+const ANSWER_TIMEOUT = "10 seconds"
 
 export interface ReviewPresentationHost {
   readonly read: Effect.Effect<ReviewStatus, ReviewPresentationError>
@@ -26,6 +28,7 @@ export class ReviewPresentation extends Context.Service<ReviewPresentation, {
     const indicator = yield* createReviewIndicator(host.render)
     let disposed = false
     let reportedProblem: string | undefined
+    let shown: boolean | undefined
 
     const report = (problem: string | undefined) => {
       if (disposed || problem === reportedProblem) return
@@ -34,10 +37,15 @@ export class ReviewPresentation extends Context.Service<ReviewPresentation, {
       if (problem !== undefined) host.report(problem)
     }
 
-    const operate = Effect.fn("ReviewPresentation.operate")(function*(operation: "read" | "toggle") {
+    // Runs on its own, so neither disposal nor the time limit can stop a change halfway.
+    const persistedToggle = Effect.forkDetach(host.toggle).pipe(Effect.flatMap(Fiber.join))
+
+    const operate = Effect.fn("ReviewPresentation.operate")(function*(operation: "read" | "explain" | "toggle") {
       if (disposed) return undefined
 
-      const state = yield* (operation === "toggle" ? Effect.uninterruptible(host.toggle) : host.read).pipe(
+      const state = yield* (operation === "toggle" ? persistedToggle : host.read).pipe(
+        // One lost answer would otherwise keep an outdated state on screen for good.
+        Effect.timeoutOrElse({ duration: ANSWER_TIMEOUT, orElse: () => new ReviewPresentationError({ message: "Jevvy did not answer in time." }) }),
         Effect.match({
           onSuccess: (status) => status,
           onFailure: (error): ReviewStatus => ({ problem: error.message }),
@@ -46,10 +54,11 @@ export class ReviewPresentation extends Context.Service<ReviewPresentation, {
 
       if (disposed) return undefined
       const inactive = inactiveReason(state)
-      yield* indicator.update(inactive === undefined ? state.enabled : undefined)
+      shown = inactive === undefined ? state.enabled : undefined
+      yield* indicator.update(shown)
 
       // Asking always gets an answer, even one that was shown before.
-      if (operation === "toggle") {
+      if (operation !== "read") {
         const answer = inactive ?? state.warning
 
         if (answer !== undefined) {
@@ -71,6 +80,7 @@ export class ReviewPresentation extends Context.Service<ReviewPresentation, {
       disposed = true
     }))
 
-    return ReviewPresentation.of({ refresh: refresh(), toggle: operate("toggle") })
+    return ReviewPresentation.of({ refresh: refresh(), // Pressing a neutral indicator asks why, so it must not turn off a review that works by now.
+      toggle: Effect.suspend(() => operate(shown === undefined ? "explain" : "toggle")) })
   }))
 }

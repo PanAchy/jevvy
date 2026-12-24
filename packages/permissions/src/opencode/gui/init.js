@@ -5,6 +5,7 @@ const ui = require("@opencode/ui");
 const RPC = "jevvy.permissions.control";
 const POLL_SECONDS = 5;
 const BLINK_SECONDS = 0.25;
+const ANSWER_SECONDS = 10;
 const UNKNOWN = Object.freeze({ enabled: undefined, help: "Jevvy Permissions status is unavailable on this server." });
 
 function describe(output) {
@@ -27,6 +28,8 @@ module.exports = plugin.defineWindow((ctx) => {
     let dimmed = false;
     let request = 0;
     let toggling = null;
+    let reading = 0;
+    let outdated = false;
     let blink = 0;
     let reported;
 
@@ -67,10 +70,15 @@ module.exports = plugin.defineWindow((ctx) => {
         changed.Fire();
     }
 
-    async function call(method) {
+    async function call(method, asked) {
         if (target === null) return undefined;
         const current = ++request;
-        const response = await Server.RpcAsync(RPC, method, undefined, target);
+
+        // One lost answer would otherwise keep an outdated state on screen for good.
+        const response = await Promise.race([
+            Server.RpcAsync(RPC, method, undefined, target),
+            task.wait(ANSWER_SECONDS).then(() => ({ ok: false })),
+        ]);
 
         // Another session or a newer request took over while this one waited.
         if (current !== request) return undefined;
@@ -79,27 +87,47 @@ module.exports = plugin.defineWindow((ctx) => {
         show(output ? describe(output) : UNKNOWN);
 
         // Asking always gets an answer, even one that was shown before.
-        const answer = method === "toggle" ? output?.problem ?? output?.idle ?? output?.warning : undefined;
+        const answer = asked ? output?.problem ?? output?.idle ?? output?.warning : undefined;
 
         if (answer !== undefined) reported = undefined;
 
-        if (method === "get" && output) report(output.problem ?? output.warning);
+        if (!asked && output) report(output.problem ?? output.warning);
         else if (answer !== undefined) report(answer);
 
         return response;
     }
 
+    async function read() {
+        const current = request + 1;
+        reading = current;
+        outdated = false;
+
+        try {
+            await call("get", false);
+        } finally {
+            if (reading === current) {
+                reading = 0;
+
+                if (outdated) refresh();
+            }
+        }
+    }
+
+    // Waits for the answer under way, since replacing it each time would never show one from a slow server.
     function refresh() {
-        if (toggling === null) task.spawn(call, "get");
+        if (reading !== 0) outdated = true;
+        else if (toggling === null && target !== null) task.spawn(read);
     }
 
     async function toggle() {
         if (toggling !== null || target === null) return;
         const current = target;
         toggling = current;
+        reading = 0;
 
         try {
-            const response = await call("toggle");
+            // Pressing a neutral indicator asks why, so it must not turn off a review that works by now.
+            const response = await call(status.enabled === undefined ? "get" : "toggle", true);
 
             if (response !== undefined && !response.ok) {
                 Toast.Show({ title: "Jevvy Permissions", description: "Could not confirm the change. Check the status before trying again.", variant: "error" });
@@ -117,6 +145,7 @@ module.exports = plugin.defineWindow((ctx) => {
         target = next;
         request++;
         toggling = null;
+        reading = 0;
         reported = undefined;
         show(UNKNOWN);
         refresh();
